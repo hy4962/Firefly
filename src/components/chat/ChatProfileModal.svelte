@@ -1,5 +1,10 @@
 <script lang="ts">
 import { tick } from "svelte";
+import {
+	countChatStatusCharacters,
+	fitsMatrixStatus,
+	MAX_CHAT_STATUS_CHARACTERS,
+} from "./chatStatus";
 import Icon from "@/components/common/Icon.svelte";
 import ChatAvatar from "./ChatAvatar.svelte";
 import ChatAvatarCropModal from "./ChatAvatarCropModal.svelte";
@@ -19,7 +24,6 @@ import {
 	type ChatDesktopNotificationMode,
 	type ChatProfileDraft,
 	type ChatSessionUser,
-	type ChatStatusPreset,
 } from "./chatTypes";
 
 type EditableField = "nickname" | "bio" | "url";
@@ -38,7 +42,9 @@ interface Props {
 	notificationTestSeconds?: number;
 	notificationNeedsMigration?: boolean;
 	onTestNotification?: () => void;
-	onSave: (draft: ChatProfileDraft) => void;
+	onSave: (draft: Partial<ChatProfileDraft>) => void;
+	pendingStatus?: string;
+	statusSyncMessage?: string;
 	onClose: () => void;
 	onLogout?: () => void;
 }
@@ -58,6 +64,8 @@ const {
 	notificationNeedsMigration = false,
 	onTestNotification,
 	onSave,
+	pendingStatus,
+	statusSyncMessage,
 	onClose,
 	onLogout,
 }: Props = $props();
@@ -77,6 +85,18 @@ let draftNotifyEmail = $state(true);
 let editingField = $state<EditableField | null>(null);
 let editingValue = $state("");
 let statusPickerOpen = $state(false);
+let customStatus = $state("");
+let composingStatus = $state(false);
+const customStatusId = $props.id();
+const trimmedCustomStatus = $derived(customStatus.trim());
+const customStatusLength = $derived(countChatStatusCharacters(trimmedCustomStatus));
+const customStatusFitsMatrix = $derived(fitsMatrixStatus(trimmedCustomStatus));
+const canSaveCustomStatus = $derived(
+	customStatusLength > 0 &&
+	customStatusLength <= MAX_CHAT_STATUS_CHARACTERS &&
+	customStatusFitsMatrix &&
+	!composingStatus
+);
 let avatarModalOpen = $state(false);
 let activeInputEl = $state<HTMLInputElement | null>(null);
 let heroEl = $state<HTMLElement | null>(null);
@@ -111,6 +131,15 @@ const isNotifyDisabled = $derived(isIsolatedGuest || isEmailUndeliverable);
 
 const notificationUnavailable = $derived(chatPushUnavailableReason());
 const isNotificationSupported = $derived(notificationUnavailable === null);
+const isPushPermissionDenied = $derived(
+	desktopNotificationPermission === "denied",
+);
+const isPushDisabled = $derived(
+	!isNotificationSupported || isPushPermissionDenied,
+);
+const effectiveNotificationMode = $derived<ChatDesktopNotificationMode>(
+	isPushDisabled ? "off" : desktopNotificationMode,
+);
 
 const safeDisplayUrl = $derived(sanitizeChatUrl(draftUrl, false));
 
@@ -128,11 +157,6 @@ const accountOriginText = $derived.by(() => {
 	return parts.join(" · ");
 });
 
-function normalizePresetStatus(raw?: string): string {
-	if (!raw) return "";
-	return CHAT_STATUS_PRESETS.includes(raw as ChatStatusPreset) ? raw : "";
-}
-
 $effect(() => {
 	if (!open) {
 		wasOpen = false;
@@ -148,7 +172,7 @@ $effect(() => {
 	if (justOpened || editingField !== "nickname") {
 		draftNickname = currentUser.name;
 	}
-	draftStatus = normalizePresetStatus(currentUser.status);
+	draftStatus = pendingStatus ?? currentUser.status ?? "";
 	if (justOpened || editingField !== "bio") {
 		draftBio = currentUser.bio || "";
 	}
@@ -199,7 +223,7 @@ function commitProfile(patch: Partial<ChatProfileDraft>) {
 	if (!currentUser) return;
 	const nextNickname =
 		(patch.nickname ?? draftNickname).trim().slice(0, 16) || currentUser.name;
-	const nextStatus = normalizePresetStatus(patch.status ?? draftStatus);
+	const nextStatus = patch.status ?? draftStatus;
 	const nextBio = (patch.bio ?? draftBio).trim().slice(0, 80);
 	const nextUrl = (patch.url ?? draftUrl).trim().slice(0, 200);
 	const nextNotifyEmail = isNotifyDisabled
@@ -212,20 +236,8 @@ function commitProfile(patch: Partial<ChatProfileDraft>) {
 	draftUrl = nextUrl;
 	draftNotifyEmail = nextNotifyEmail;
 
-	const payload: ChatProfileDraft = {
-		nickname: nextNickname,
-		badge: roleBadge.label,
-		status: nextStatus,
-		bio: nextBio,
-		url: nextUrl,
-		notifyEmail: nextNotifyEmail,
-	};
-	if (typeof patch.avatar === "string") {
-		const nextAvatar = patch.avatar.trim().slice(0, 400);
-		draftAvatar = nextAvatar;
-		payload.avatar = nextAvatar;
-	}
-	onSave(payload);
+	if (typeof patch.avatar === "string") draftAvatar = patch.avatar.trim().slice(0, 400);
+	onSave(patch);
 }
 
 async function startEdit(field: EditableField) {
@@ -282,6 +294,22 @@ function handleInlineKeydown(event: KeyboardEvent) {
 	}
 }
 
+function toggleStatusPicker() {
+	if (editingField) cancelEdit();
+	if (!statusPickerOpen) {
+		customStatus = draftStatus;
+		composingStatus = false;
+	}
+	statusPickerOpen = !statusPickerOpen;
+}
+
+function saveCustomStatus(event: SubmitEvent) {
+	event.preventDefault();
+	if (!canSaveCustomStatus) return;
+	commitProfile({ status: trimmedCustomStatus });
+	statusPickerOpen = false;
+}
+
 function handleStatusSelect(preset: string) {
 	const next = draftStatus === preset ? "" : preset;
 	if (next !== draftStatus) {
@@ -299,7 +327,7 @@ function handleDone() {
 }
 
 async function handleSelectNotificationMode(mode: ChatDesktopNotificationMode) {
-	if (!isNotificationSupported) return;
+	if (isPushDisabled) return;
 	if (
 		mode !== "off" &&
 		typeof Notification !== "undefined" &&
@@ -343,10 +371,10 @@ async function handleSelectNotificationMode(mode: ChatDesktopNotificationMode) {
 >
   {#if currentUser}
     <div class="flex-1 min-h-0 flex flex-col overflow-hidden">
-      <div class="chat-profile-fields flex-1 min-h-0 overflow-y-auto custom-scrollbar p-4 sm:p-5 space-y-5">
+      <div class="chat-profile-fields flex-1 min-h-0 overflow-y-auto custom-scrollbar p-4 sm:p-5 space-y-4 sm:space-y-5">
         <!-- 1. 顶部身份名片（64px 大头像 + 昵称 + 状态 + 悬浮编辑浮层） -->
         <section bind:this={heroEl} class="chat-profile-hero">
-          <div class="flex items-center gap-4 min-w-0">
+          <div class="flex items-center gap-3 sm:gap-4 min-w-0">
             <button
               type="button"
               class="chat-profile-avatar-btn shrink-0"
@@ -362,6 +390,7 @@ async function handleSelectNotificationMode(mode: ChatDesktopNotificationMode) {
                 name={draftNickname || currentUser.name}
                 alt="当前头像"
                 size="lg"
+                ring
                 class="w-16! h-16! text-lg!"
               />
               <span class="chat-profile-avatar-badge" aria-hidden="true">
@@ -428,15 +457,12 @@ async function handleSelectNotificationMode(mode: ChatDesktopNotificationMode) {
               <div class="flex items-center gap-2 flex-wrap">
                 <button
                   type="button"
-                  class="chat-profile-status-pill {draftStatus ? 'is-active' : ''}"
+                  class="chat-profile-status-pill max-w-full min-w-0 {draftStatus ? 'is-active' : ''}"
                   aria-expanded={statusPickerOpen}
-                  onclick={() => {
-                    if (editingField) cancelEdit();
-                    statusPickerOpen = !statusPickerOpen;
-                  }}
+                  onclick={toggleStatusPicker}
                 >
                   <span class="chat-profile-status-dot" aria-hidden="true"></span>
-                  <span>{draftStatus || "在线 · 设置状态"}</span>
+                  <span class="min-w-0 truncate">{draftStatus || "在线 · 设置状态"}</span>
                   <svg
                     class="size-3 opacity-70 transition-transform duration-150 {statusPickerOpen ? 'rotate-180' : ''}"
                     viewBox="0 0 24 24"
@@ -452,13 +478,17 @@ async function handleSelectNotificationMode(mode: ChatDesktopNotificationMode) {
                 </button>
 
                 {#if accountOriginText}
-                  <span class="text-xs text-[var(--chat-meta-color)] truncate">
+                  <span class="text-xs text-[var(--chat-meta-color)] min-w-0 max-w-full truncate">
                     {accountOriginText}
                   </span>
                 {/if}
               </div>
             </div>
           </div>
+
+          {#if statusSyncMessage}
+            <p class="text-xs text-[var(--chat-meta-color)]" role="status">{statusSyncMessage}</p>
+          {/if}
 
           {#if statusPickerOpen}
             <div class="chat-profile-popover" role="region" aria-label="选择当前状态">
@@ -476,6 +506,41 @@ async function handleSelectNotificationMode(mode: ChatDesktopNotificationMode) {
                   </button>
                 {/if}
               </div>
+              <form class="mb-3" onsubmit={saveCustomStatus}>
+                <label for={customStatusId} class="mb-1 block text-xs text-[var(--chat-meta-color)]">
+                  自定义状态
+                </label>
+                <div class="flex min-w-0 items-center gap-2">
+                  <input
+                    id={customStatusId}
+                    type="text"
+                    class="chat-auth-input chat-profile-inline-input min-w-0 flex-1"
+                    bind:value={customStatus}
+                    aria-describedby={customStatusId + "-length"}
+                    aria-invalid={customStatusLength > MAX_CHAT_STATUS_CHARACTERS || !customStatusFitsMatrix}
+                    oncompositionstart={() => (composingStatus = true)}
+                    oncompositionend={() => (composingStatus = false)}
+                    onkeydown={(event) => {
+                      if (event.key === "Enter" && (event.isComposing || composingStatus)) event.preventDefault();
+                    }}
+                  />
+                  <button
+                    type="submit"
+                    class="chat-profile-status-chip shrink-0 disabled:cursor-default disabled:opacity-50"
+                    disabled={!canSaveCustomStatus}
+                  >
+                    保存
+                  </button>
+                </div>
+                <p id={customStatusId + "-length"} class="mt-1 text-xs text-[var(--chat-meta-color)]">
+                  {customStatusLength} / {MAX_CHAT_STATUS_CHARACTERS}
+                  {#if customStatusLength > MAX_CHAT_STATUS_CHARACTERS}
+                    · 最多 {MAX_CHAT_STATUS_CHARACTERS} 个字符
+                  {:else if !customStatusFitsMatrix}
+                    · 复杂表情占用空间较多，请缩短状态
+                  {/if}
+                </p>
+              </form>
               <div class="chat-profile-status-chips custom-scrollbar">
                 {#each CHAT_STATUS_PRESETS as preset (preset)}
                   <button
@@ -593,7 +658,7 @@ async function handleSelectNotificationMode(mode: ChatDesktopNotificationMode) {
                     <a
                       href={safeDisplayUrl}
                       target="_blank"
-                      rel="noopener noreferrer"
+                      rel="noopener"
                       class="chat-profile-row-link"
                     >
                       {safeDisplayUrl}
@@ -659,86 +724,103 @@ async function handleSelectNotificationMode(mode: ChatDesktopNotificationMode) {
             </div>
 
             <!-- 浏览器推送 -->
-            <div class="chat-profile-setting-block">
+            <div class="chat-profile-setting-block {isPushDisabled ? 'is-disabled' : ''}">
               <div class="flex min-h-6 sm:min-h-7 flex-wrap sm:flex-nowrap items-center justify-between gap-2">
-                <div class="chat-profile-setting-title text-xs font-medium text-(--btn-content) flex items-center gap-1.5 whitespace-nowrap">
-                  <span>浏览器推送</span>
-                  <span class="inline-flex size-3 items-center justify-center" role="status">
-                    {#if notificationSaving}
+                <div class="chat-profile-setting-title text-xs font-medium text-(--btn-content) flex items-center gap-1.5 min-w-0">
+                  <span class={isPushDisabled ? "opacity-65" : ""}>浏览器推送</span>
+                  {#if notificationSaving}
+                    <span class="inline-flex size-3 items-center justify-center shrink-0" role="status">
                       <span class="size-3 border-2 border-current border-r-transparent rounded-full motion-safe:animate-spin" aria-hidden="true"></span>
                       <span class="sr-only">正在同步提醒档位</span>
-                    {/if}
-                  </span>
-                  {#if desktopNotificationPermission === "denied"}
-                    <span class="text-[10px] font-normal px-1.5 py-0.5 rounded-full bg-red-500/10 text-red-500 dark:text-red-400 border border-red-500/20">
+                    </span>
+                  {/if}
+                  {#if isPushPermissionDenied}
+                    <span class="text-[10px] font-normal px-1.5 py-0.5 rounded-full bg-red-500/10 text-red-500 dark:text-red-400 border border-red-500/20 shrink-0">
                       权限受阻
+                    </span>
+                  {:else if !isNotificationSupported}
+                    <span class="text-[10px] font-normal px-1.5 py-0.5 rounded-full bg-black/8 dark:bg-white/10 text-(--content-meta) border border-black/8 dark:border-white/10 shrink-0">
+                      当前不可用
                     </span>
                   {/if}
                 </div>
-                {#if isNotificationSupported && desktopNotificationPermission === "granted" &&
-                  desktopNotificationMode !== "off" && !notificationSaving && !notificationTesting && notificationTestSeconds === 0}
-                  <button
-                    type="button"
-                    class="chat-dialog-inline-action min-h-7 shrink-0 whitespace-nowrap text-[11px] text-(--primary) hover:underline cursor-pointer bg-transparent border-none p-0"
-                    onclick={() => onTestNotification?.()}
-                  >发送测试推送</button>
-                {:else}
-                  <span class="inline-flex min-h-7 shrink-0 items-center whitespace-nowrap text-[11px] text-(--content-meta)">
-                    发送测试推送{#if notificationTestSeconds > 0}
-                      <span class="ml-0.5 tabular-nums">（{notificationTestSeconds} 秒）</span>
-                    {/if}
-                  </span>
+                {#if !isPushDisabled && desktopNotificationPermission === "granted" && effectiveNotificationMode !== "off"}
+                  {#if !notificationSaving && !notificationTesting && notificationTestSeconds === 0}
+                    <button
+                      type="button"
+                      class="chat-dialog-inline-action min-h-7 shrink-0 whitespace-nowrap text-[11px] text-(--primary) hover:underline cursor-pointer bg-transparent border-none p-0"
+                      onclick={() => onTestNotification?.()}
+                    >发送测试推送</button>
+                  {:else}
+                    <span class="inline-flex min-h-7 shrink-0 items-center whitespace-nowrap text-[11px] text-(--content-meta)">
+                      发送测试推送{#if notificationTestSeconds > 0}
+                        <span class="ml-0.5 tabular-nums">（{notificationTestSeconds} 秒）</span>
+                      {/if}
+                    </span>
+                  {/if}
                 {/if}
               </div>
 
-              {#if desktopNotificationPermission === "denied"}
-                <div class="chat-profile-push-notice text-[11px] text-red-500 dark:text-red-400 leading-tight">
+              {#if isPushPermissionDenied}
+                <div class="chat-profile-push-notice is-error text-[11px] text-red-500 dark:text-red-400 leading-tight">
                   通知已被拦截，请点击地址栏网站权限图标设为允许
                 </div>
               {/if}
 
-              <div class="grid grid-cols-3 gap-0.5 rounded-lg border border-black/5 bg-black/5 p-0.5 dark:border-white/10 dark:bg-white/5">
+              <div
+                class="grid grid-cols-3 gap-0.5 sm:gap-0.5 rounded-lg border border-black/5 bg-black/5 p-0.5 dark:border-white/10 dark:bg-white/5 {isPushDisabled ? 'opacity-50 cursor-not-allowed select-none' : ''}"
+                aria-disabled={isPushDisabled ? "true" : undefined}
+              >
                 <button
                   type="button"
-                  class="chat-profile-notification-option flex min-h-7 items-center justify-center gap-1 rounded-md px-1 text-xs font-medium whitespace-nowrap transition-all cursor-pointer border-none
-                    {desktopNotificationMode === 'off'
-                      ? 'bg-[var(--primary)] text-white shadow-xs font-semibold'
-                      : 'bg-transparent text-(--btn-content) opacity-75 hover:opacity-100 hover:bg-black/5 dark:hover:bg-white/5'}"
-                  aria-pressed={desktopNotificationMode === "off"}
+                  disabled={isPushDisabled}
+                  class="chat-profile-notification-option flex min-h-7 items-center justify-center gap-1 rounded-md px-1 text-xs font-medium whitespace-nowrap transition-all border-none
+                    {isPushDisabled
+                      ? 'bg-black/8 dark:bg-white/10 text-(--content-meta) cursor-not-allowed'
+                      : effectiveNotificationMode === 'off'
+                        ? 'bg-[var(--primary)] text-white shadow-xs font-semibold cursor-pointer'
+                        : 'bg-transparent text-(--btn-content) opacity-75 hover:opacity-100 hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer'}"
+                  aria-pressed={effectiveNotificationMode === "off"}
                   onclick={() => handleSelectNotificationMode("off")}
                 >
-                  <Icon icon="mingcute:notification-off-line" class="size-3 shrink-0" />
+                  <Icon icon="mingcute:notification-off-line" class="size-3.5 sm:size-3 shrink-0" />
                   <span>关闭</span>
                 </button>
                 <button
                   type="button"
-                  class="chat-profile-notification-option flex min-h-7 items-center justify-center gap-1 rounded-md px-1 text-xs font-medium whitespace-nowrap transition-all cursor-pointer border-none
-                    {desktopNotificationMode === 'mention'
-                      ? 'bg-[var(--primary)] text-white shadow-xs font-semibold'
-                      : 'bg-transparent text-(--btn-content) opacity-75 hover:opacity-100 hover:bg-black/5 dark:hover:bg-white/5'}"
-                  aria-pressed={desktopNotificationMode === "mention"}
+                  disabled={isPushDisabled}
+                  class="chat-profile-notification-option flex min-h-7 items-center justify-center gap-1 rounded-md px-1 text-xs font-medium whitespace-nowrap transition-all border-none
+                    {isPushDisabled
+                      ? 'bg-transparent text-(--content-meta) cursor-not-allowed'
+                      : effectiveNotificationMode === 'mention'
+                        ? 'bg-[var(--primary)] text-white shadow-xs font-semibold cursor-pointer'
+                        : 'bg-transparent text-(--btn-content) opacity-75 hover:opacity-100 hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer'}"
+                  aria-pressed={effectiveNotificationMode === "mention"}
                   onclick={() => handleSelectNotificationMode("mention")}
                 >
-                  <Icon icon="mingcute:notification-newdot-line" class="size-3 shrink-0" />
+                  <Icon icon="mingcute:notification-newdot-line" class="size-3.5 sm:size-3 shrink-0" />
                   <span>仅提及</span>
                 </button>
                 <button
                   type="button"
-                  class="chat-profile-notification-option flex min-h-7 items-center justify-center gap-1 rounded-md px-1 text-xs font-medium whitespace-nowrap transition-all cursor-pointer border-none
-                    {desktopNotificationMode === 'all'
-                      ? 'bg-[var(--primary)] text-white shadow-xs font-semibold'
-                      : 'bg-transparent text-(--btn-content) opacity-75 hover:opacity-100 hover:bg-black/5 dark:hover:bg-white/5'}"
-                  aria-pressed={desktopNotificationMode === "all"}
+                  disabled={isPushDisabled}
+                  class="chat-profile-notification-option flex min-h-7 items-center justify-center gap-1 rounded-md px-1 text-xs font-medium whitespace-nowrap transition-all border-none
+                    {isPushDisabled
+                      ? 'bg-transparent text-(--content-meta) cursor-not-allowed'
+                      : effectiveNotificationMode === 'all'
+                        ? 'bg-[var(--primary)] text-white shadow-xs font-semibold cursor-pointer'
+                        : 'bg-transparent text-(--btn-content) opacity-75 hover:opacity-100 hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer'}"
+                  aria-pressed={effectiveNotificationMode === "all"}
                   onclick={() => handleSelectNotificationMode("all")}
                 >
-                  <Icon icon="mingcute:bell-ringing-line" class="size-3 shrink-0" />
+                  <Icon icon="mingcute:bell-ringing-line" class="size-3.5 sm:size-3 shrink-0" />
                   <span>全部消息</span>
                 </button>
               </div>
 
               {#if !isNotificationSupported}
                 <p class="chat-profile-push-notice text-[11px] text-(--content-meta) m-0">{notificationUnavailable}</p>
-              {:else if notificationNeedsMigration}
+              {:else if !isPushPermissionDenied && notificationNeedsMigration}
                 <p class="chat-profile-push-notice text-[11px] text-(--content-meta) m-0">重新选择提醒档位，即可启用离开网页后仍能收到的浏览器推送。</p>
               {/if}
             </div>
@@ -751,18 +833,18 @@ async function handleSelectNotificationMode(mode: ChatDesktopNotificationMode) {
           {#if onLogout}
             <button
               type="button"
-              class="btn-regular h-9 px-3 rounded-xl text-xs font-medium inline-flex items-center gap-1.5 text-red-500 hover:text-red-600 hover:bg-red-500/10 active:scale-95 transition-all cursor-pointer border-none shrink-0"
+              class="btn-regular h-9 px-3 rounded-xl text-xs font-medium inline-flex items-center justify-center gap-1.5 text-red-500 hover:text-red-600 hover:bg-red-500/10 active:scale-95 transition-all cursor-pointer border-none min-w-0"
               onclick={() => {
                 onLogout();
                 onClose();
               }}
             >
-              <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
                 <polyline points="16 17 21 12 16 7" />
                 <line x1="21" y1="12" x2="9" y2="12" />
               </svg>
-              <span>退出登录</span>
+              <span class="truncate">退出登录</span>
             </button>
           {/if}
 
@@ -770,11 +852,11 @@ async function handleSelectNotificationMode(mode: ChatDesktopNotificationMode) {
             <a
               href={walineProfileUrl}
               target="_blank"
-              rel="noopener noreferrer"
-              class="btn-regular h-9 px-3 rounded-xl text-xs font-medium inline-flex items-center gap-1.5 no-underline shrink-0"
+              rel="noopener"
+              class="btn-regular h-9 px-3 rounded-xl text-xs font-medium inline-flex items-center justify-center gap-1.5 no-underline min-w-0"
             >
-              <span>{currentUser.authType === "waline" ? "Waline 个人中心" : "前往 Waline 平台"}</span>
-              <span class="text-[11px] opacity-80">↗</span>
+              <span class="truncate">{currentUser.authType === "waline" ? "Waline 个人中心" : "前往 Waline 平台"}</span>
+              <span class="text-[11px] opacity-80 shrink-0">↗</span>
             </a>
           {/if}
         </div>

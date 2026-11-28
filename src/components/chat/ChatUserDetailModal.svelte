@@ -1,7 +1,8 @@
 <script lang="ts">
+import { chatRoomLabel, isInterconnectRoom } from "./chatRooms";
 import { untrack } from "svelte";
 import type { InterconnectSite } from "@/types/chatConfig";
-import ChatAvatar from "./ChatAvatar.svelte";
+import ChatAvatar, { hasAvatarLoadFailed } from "./ChatAvatar.svelte";
 import ChatModal from "./ChatModal.svelte";
 import {
 	fetchUserDetailProfile,
@@ -9,9 +10,13 @@ import {
 	isExternalMatrixIdentity,
 	readStoredWalineToken,
 	resolveExternalOrigin,
+	resolveOriginalAvatarTarget,
 	sanitizeChatUrl,
 	saveMemberBadges,
+	stripSiteSuffix,
+	userDetailCache,
 } from "./chatClient";
+import { openChatAvatarLightbox } from "./chatLightbox";
 import type {
 	ChatCustomBadge,
 	ChatMessageRecord,
@@ -53,14 +58,10 @@ interface Props {
 		targetUserKey: string,
 		badges: ChatCustomBadge[],
 	) => Promise<boolean> | boolean;
-	onToast?: (message: string, tone?: "default" | "error" | "success") => void;
+	onToast?: (message: string, tone?: "default" | "error" | "success" | "share") => void;
 }
 
 const TRACK_PAGE_SIZE = 50;
-const userDetailCache = new Map<
-	string,
-	{ profile: ChatUserDetailProfile; fetchedAt: number }
->();
 
 const {
 	open,
@@ -390,7 +391,7 @@ const localMatrixInfo = $derived.by<{
 	matrixId: string;
 	server: string;
 } | null>(() => {
-	if (roomId !== "interconnect") return null;
+	if (!isInterconnectRoom(roomId)) return null;
 	if (isExternalUser || matrixUserId || isSpectator) return null;
 
 	const targetKey = profile?.userKey || seed?.userKey || "";
@@ -475,6 +476,8 @@ let managedInitUserKey = "";
 let managedSyncedRemote = false;
 let managedDirty = false;
 
+const badgeTargetUserKey = $derived(profile?.userKey || seed?.userKey || "");
+
 $effect(() => {
 	if (!open) {
 		managedInitUserKey = "";
@@ -483,12 +486,13 @@ $effect(() => {
 		badgeSaveNotice = "";
 		return;
 	}
-	if (!profile) return;
-	if (managedInitUserKey !== profile.userKey) {
-		managedInitUserKey = profile.userKey;
+	if (!badgeTargetUserKey) return;
+	const sourceBadges = remoteProfile?.customBadges ?? profile?.customBadges ?? seed?.customBadges ?? [];
+	if (managedInitUserKey !== badgeTargetUserKey) {
+		managedInitUserKey = badgeTargetUserKey;
 		managedSyncedRemote = Boolean(remoteProfile);
 		managedDirty = false;
-		managedBadges = (profile.customBadges || []).map((b) => ({ ...b }));
+		managedBadges = sourceBadges.map((b) => ({ ...b }));
 		badgeSaveNotice = "";
 	} else if (remoteProfile && !managedSyncedRemote && !managedDirty) {
 		managedSyncedRemote = true;
@@ -501,20 +505,16 @@ const effectiveCustomBadges = $derived.by<ChatCustomBadge[]>(() => {
 });
 
 async function handleSaveBadges() {
-	if (
-		!profile ||
-		!currentUser?.isAdmin ||
-		isExternalUser ||
-		matrixUserId ||
-		profile.userKey.startsWith("matrix:") ||
-		profile.userKey.startsWith("@")
-	) {
+	if (!badgeTargetUserKey || !currentUser?.isAdmin) {
 		return;
 	}
 	const sanitized: ChatCustomBadge[] = managedBadges
 		.map((b) => ({
-			text: (b.text || "").trim().slice(0, 8),
-			color: b.color === "gold" ? ("gold" as const) : ("gray" as const),
+			text: (b.text || "").trim().slice(0, 20),
+			color:
+				b.color === "gold" || b.color === "site"
+					? b.color
+					: ("gray" as const),
 		}))
 		.filter((b) => Boolean(b.text))
 		.slice(0, 3);
@@ -524,13 +524,13 @@ async function handleSaveBadges() {
 	try {
 		let ok = false;
 		if (onUpdateMemberBadges) {
-			ok = await onUpdateMemberBadges(profile.userKey, sanitized);
+			ok = await onUpdateMemberBadges(badgeTargetUserKey, sanitized);
 		} else {
 			const walineToken = readStoredWalineToken();
 			ok = await saveMemberBadges(
 				chatServerUrl,
 				roomId,
-				profile.userKey,
+				badgeTargetUserKey,
 				sanitized,
 				walineToken,
 			);
@@ -542,7 +542,7 @@ async function handleSaveBadges() {
 					customBadges: sanitized,
 				};
 			}
-			userDetailCache.delete(`${roomId}:${profile.userKey}`);
+			userDetailCache.delete(`${roomId}:${badgeTargetUserKey}`);
 			managedDirty = false;
 			managedBadges = sanitized.map((b) => ({ ...b }));
 			badgeSaveNotice = "头衔已更新";
@@ -589,7 +589,14 @@ const displayedTracks = $derived.by<ChatUserRequestedTrackItem[]>(() => {
 	return (fallbackData?.allTracks ?? []).slice(0, localVisibleLimit);
 });
 const topTracks = $derived.by<ChatUserTopTrackItem[]>(() => {
-	if (remoteProfile)
+	if (remoteProfile) {
+		if (
+			remoteHasMore &&
+			remoteProfile.topTracks &&
+			remoteProfile.topTracks.length > 0
+		) {
+			return remoteProfile.topTracks;
+		}
 		return aggregateRequestedTracks(remoteTracks)
 			.map((item) => ({
 				track: item.track,
@@ -602,6 +609,7 @@ const topTracks = $derived.by<ChatUserTopTrackItem[]>(() => {
 					b.lastRequestedAt - a.lastRequestedAt,
 			)
 			.slice(0, 50);
+	}
 	return fallbackData?.topTracks ?? [];
 });
 const topArtists = $derived.by<ChatUserTopArtistItem[]>(() => {
@@ -609,10 +617,7 @@ const topArtists = $derived.by<ChatUserTopArtistItem[]>(() => {
 	return fallbackData?.topArtists ?? [];
 });
 const recentMessages = $derived.by<ChatUserRecentMessage[]>(() => {
-	if (
-		remoteProfile?.recentMessages &&
-		remoteProfile.recentMessages.length > 0
-	) {
+	if (remoteProfile?.recentMessages) {
 		return remoteProfile.recentMessages;
 	}
 	return fallbackData?.recentMessages ?? [];
@@ -628,6 +633,9 @@ const hasMoreTracks = $derived.by<boolean>(() => {
 });
 const totalSongCount = $derived.by<number>(() => {
 	if (!profile) return 0;
+	if (typeof remoteProfile?.stats?.distinctTrackCount === "number") {
+		return remoteProfile.stats.distinctTrackCount;
+	}
 	return remoteProfile
 		? aggregateRequestedTracks(remoteTracks).length
 		: (fallbackData?.allTracks.length ?? 0);
@@ -640,11 +648,7 @@ $effect(() => {
 	const targetServerUrl = chatServerUrl;
 	const externalSkip = untrack(
 		() =>
-			matrixUserId ||
-			isExternalUser ||
 			isSpectator ||
-			targetUserKey.startsWith("matrix:") ||
-			targetUserKey.startsWith("@") ||
 			targetUserKey.startsWith("name:") ||
 			targetUserKey === "system:fallback",
 	);
@@ -900,15 +904,35 @@ function formatMessageSummary(msg: ChatUserRecentMessage): string {
 	if (text) return text;
 	return msg.hasImage ? "[发送了图片]" : "[消息]";
 }
+
+function previewAvatar(
+	src: string | undefined,
+	alternateSrc: string | undefined,
+	name: string,
+	triggerEl: HTMLElement | null,
+) {
+	const target = resolveOriginalAvatarTarget(
+		src,
+		alternateSrc,
+		name,
+		hasAvatarLoadFailed,
+	);
+	if (!target.src) return;
+	void openChatAvatarLightbox(target.src, {
+		fallbackSrc: target.fallbackSrc,
+		triggerEl,
+	});
+}
 </script>
 
 <ChatModal
   open={open && Boolean(profile || matrixUserId || isExternalUser || (isSpectator && currentUser?.isAdmin))}
   title="成员名片"
-  mobile="expandable"
-  ariaLabel={seed ? `${seed.name} 的个人资料` : "成员名片"}
+  mobile="full"
+  ariaLabel={seed ? `${stripSiteSuffix(seed.name) || seed.name} 的个人资料` : "成员名片"}
   size={matrixUserId || isExternalUser || isSpectator ? "md" : "lg"}
-  fillHeightOnDesktop={!(matrixUserId || isExternalUser || isSpectator)}
+  fillHeightOnDesktop={true}
+  dialogClass="chat-user-detail-dialog"
   topPriority={true}
   {lockedMinHeight}
   {onClose}
@@ -919,30 +943,204 @@ function formatMessageSummary(msg: ChatUserRecentMessage): string {
     {/if}
   {/snippet}
 
+  {#snippet badgeManagerCard(fixedBadgeLabel: string, fixedBadgeType: string, isLocalOnlyHint: boolean, siteBadgeColor?: string)}
+    <div class="rounded-xl bg-(--btn-regular-bg) p-3 space-y-2.5 border border-amber-500/25 dark:border-amber-400/25">
+      <div class="flex items-center justify-between gap-2">
+        <div class="flex items-center gap-1.5 min-w-0">
+          <svg class="w-3.5 h-3.5 text-amber-500 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+          </svg>
+          <span class="text-xs font-bold text-[var(--deep-text)] truncate">身份头衔管理</span>
+          <span class="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-600 dark:text-amber-400 font-semibold shrink-0">站长视角</span>
+          {#if isLocalOnlyHint}
+            <span class="text-[10px] text-[var(--chat-meta-color)] truncate">仅在本站显示</span>
+          {/if}
+        </div>
+        <span class="text-[11px] text-[var(--chat-meta-color)] shrink-0 font-medium">
+          {managedBadges.length}/3
+        </span>
+      </div>
+
+      <!-- 系统固定头衔只读 -->
+      <div class="flex items-center justify-between text-xs py-1.5 px-2.5 rounded-lg bg-black/5 dark:bg-white/5 gap-2">
+        <span class="text-[11px] text-[var(--chat-meta-color)]">系统固定头衔：</span>
+        <div class="flex items-center gap-1.5">
+          <span class="chat-role-badge chat-role-badge--{fixedBadgeType}">
+            {fixedBadgeLabel}
+          </span>
+          <span class="text-[10px] text-[var(--chat-meta-color)] opacity-70">（固定头衔，不可修改）</span>
+        </div>
+      </div>
+
+      <!-- 自定义头衔列表编辑 -->
+      <div class="space-y-2">
+        <div class="text-[11px] font-medium text-[var(--chat-meta-color)] flex items-center justify-between">
+          <span>自定义头衔（最多 3 个）：</span>
+          {#if managedBadges.length < 3}
+            <button
+              type="button"
+              class="text-amber-600 dark:text-amber-400 hover:underline flex items-center gap-0.5 text-[11px] font-medium bg-transparent border-none cursor-pointer p-0"
+              onclick={handleAddBadge}
+            >
+              <span>+ 添加头衔</span>
+            </button>
+          {/if}
+        </div>
+
+        {#if managedBadges.length === 0}
+          <div class="text-[11px] text-[var(--chat-meta-color)] opacity-75 italic py-2 text-center bg-black/5 dark:bg-white/5 rounded-lg">
+            暂未添加自定义头衔，点击右上角“+ 添加头衔”即可为该成员添加头衔。
+          </div>
+        {:else}
+          <div class="space-y-2">
+            {#each managedBadges as badge, idx (idx)}
+              <div class="p-2 rounded-lg bg-black/5 dark:bg-white/5 space-y-1.5 border border-black/5 dark:border-white/5">
+                <div class="flex items-center gap-2">
+                  <input
+                    type="text"
+                    bind:value={managedBadges[idx].text}
+                    maxlength={20}
+                    placeholder="输入头衔（最多 20 字）"
+                    class="flex-1 min-w-0 bg-(--card-bg) border border-black/10 dark:border-white/10 rounded-md px-2 py-1 text-xs text-[var(--deep-text)] focus:outline-none focus:border-amber-500/60"
+                    oninput={() => { managedDirty = true; }}
+                  />
+                  <button
+                    type="button"
+                    class="text-neutral-400 hover:text-red-500 p-1 rounded transition-colors bg-transparent border-none cursor-pointer shrink-0"
+                    onclick={() => handleRemoveBadge(idx)}
+                    aria-label="删除此头衔"
+                  >
+                    <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                      <path d="M3 6h18m-2 0v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6m3 0V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2" />
+                    </svg>
+                  </button>
+                </div>
+
+                <div class="flex items-center justify-between text-[11px] pt-0.5">
+                  <span class="text-[var(--chat-meta-color)]">头衔颜色：</span>
+                  <div class="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      class="px-2 py-0.5 rounded text-[11px] font-medium border cursor-pointer transition-all flex items-center gap-1
+                        {badge.color === 'gold'
+                          ? 'chat-role-badge--gold border-amber-500/50 shadow-xs font-semibold'
+                          : 'bg-transparent text-[var(--chat-meta-color)] border-transparent opacity-60 hover:opacity-100'}"
+                      onclick={() => {
+                        managedDirty = true;
+                        managedBadges[idx].color = 'gold';
+                      }}
+                    >
+                      <span class="w-1.5 h-1.5 rounded-full bg-amber-400 inline-block"></span>
+                      <span>金色</span>
+                    </button>
+                    <button
+                      type="button"
+                      class="px-2 py-0.5 rounded text-[11px] font-medium border cursor-pointer transition-all flex items-center gap-1
+                        {badge.color === 'gray'
+                          ? 'chat-role-badge--gray border-neutral-400/50 shadow-xs font-semibold'
+                          : 'bg-transparent text-[var(--chat-meta-color)] border-transparent opacity-60 hover:opacity-100'}"
+                      onclick={() => {
+                        managedDirty = true;
+                        managedBadges[idx].color = 'gray';
+                      }}
+                    >
+                      <span class="w-1.5 h-1.5 rounded-full bg-neutral-400 inline-block"></span>
+                      <span>灰色</span>
+                    </button>
+                    <button
+                      type="button"
+                      class="px-2 py-0.5 rounded text-[11px] font-medium border cursor-pointer transition-all flex items-center gap-1
+                        {badge.color === 'site'
+                          ? 'chat-role-badge--site shadow-xs font-semibold'
+                          : 'bg-transparent text-[var(--chat-meta-color)] border-transparent opacity-60 hover:opacity-100'}"
+                      style={siteBadgeColor ? `--site-badge-color: ${siteBadgeColor};` : undefined}
+                      onclick={() => {
+                        managedDirty = true;
+                        managedBadges[idx].color = 'site';
+                      }}
+                    >
+                      <span
+                        class="w-1.5 h-1.5 rounded-full inline-block"
+                        style="background: {siteBadgeColor || 'var(--primary)'};"
+                      ></span>
+                      <span>站点色</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            {/each}
+          </div>
+        {/if}
+      </div>
+
+      <!-- 保存按钮与提示 -->
+      <div class="flex items-center justify-between pt-1 gap-2">
+        {#if badgeSaveNotice}
+          <span class="text-[11px] {badgeSaveNotice === '头衔已更新' ? 'text-emerald-500' : 'text-red-400'} font-medium truncate">
+            {badgeSaveNotice}
+          </span>
+        {:else}
+          <span></span>
+        {/if}
+        <button
+          type="button"
+          class="chat-send-btn h-7.5! px-3! rounded-lg! text-xs! font-medium cursor-pointer shrink-0 disabled:opacity-50"
+          disabled={isSavingBadges}
+          onclick={handleSaveBadges}
+        >
+          {isSavingBadges ? "保存中..." : "保存头衔修改"}
+        </button>
+      </div>
+    </div>
+  {/snippet}
+
   {#if (matrixUserId || isExternalUser) && seed}
-    {@const origin = resolveExternalOrigin({ name: seed.name, userKey: seed.userKey, badge: seed.badge, site: seed.site, siteUrl: seed.siteUrl, url: seed.url }, interconnectSites)}
-    {@const cleanName = origin.cleanName || seed.name}
+    {@const origin = resolveExternalOrigin({ name: seed.name, userKey: seed.userKey, matrixSender: (seed as { matrixSender?: string }).matrixSender, badge: seed.badge, site: seed.site, siteUrl: seed.siteUrl, url: seed.url }, interconnectSites)}
+    {@const cleanName = origin.cleanName || stripSiteSuffix(seed.name) || seed.name}
     {@const matchedSite = origin.site}
     {@const userMessages = messages.filter((m) => m.kind === "user" && m.userKey === seed.userKey)}
     {@const onlineMatch = onlineMembers.find((m) => m.userKey === seed.userKey)}
     {@const isOnline = Boolean(onlineMatch ?? seed.online)}
-    {@const firstSeenAt = userMessages[0]?.createdAt || 0}
+    {@const isAway = (onlineMatch?.presenceMode ?? profile?.presenceMode ?? seed.presenceMode) !== "fallback" && (onlineMatch ? onlineMatch.isFocused === false : profile?.isFocused === false)}
+    {@const externalStatus = ((remoteProfile?.userKey === seed.userKey ? remoteProfile.status : undefined) ?? onlineMatch?.status ?? seed.status ?? "").trim()}
+    {@const totalMessageCount = remoteProfile?.stats?.messageCount ?? userMessages.length}
+    {@const firstSeenAt = remoteProfile?.firstSeenAt || userMessages[0]?.createdAt || 0}
     {@const latestMsg = userMessages[userMessages.length - 1]}
-    {@const lastSeenAt = onlineMatch ? Date.now() : (latestMsg?.createdAt || 0)}
-    {@const recentMsgs = userMessages.slice(-5).reverse()}
-    {@const canMentionExternal = Boolean(currentUser) && roomId === "interconnect"}
+    {@const lastSeenAt = onlineMatch ? Date.now() : (remoteProfile?.lastSeenAt || latestMsg?.createdAt || 0)}
+    {@const availability = !isOnline ? formatLastSeen(lastSeenAt) : isAway ? "离开" : "在线"}
+    {@const recentMsgs = remoteProfile?.recentMessages
+      ? remoteProfile.recentMessages.slice(0, 5)
+      : userMessages.slice(-5).reverse().map((m) => ({
+          msgUid: m.msgUid,
+          content: m.content,
+          hasImage: Array.isArray(m.attachments) && m.attachments.length > 0,
+          createdAt: m.createdAt,
+        }))}
+    {@const canMentionExternal = Boolean(currentUser) && isInterconnectRoom(roomId)}
     {@const extFullId = matrixUserId || seed.userKey}
 
     <div class="flex-1 overflow-y-auto custom-scrollbar p-3.5 sm:p-4 space-y-3 min-h-0">
       <!-- 1. 顶部身份卡片 -->
       <div class="rounded-xl bg-(--btn-regular-bg) p-3 border border-black/5 dark:border-white/10 space-y-2.5">
         <div class="flex items-center gap-3">
-          <div class="relative shrink-0">
+          <button
+            type="button"
+            class="chat-avatar-zoom-btn relative shrink-0"
+            aria-label={`查看大图查看 ${cleanName} 的头像`}
+            onclick={(e) =>
+              previewAvatar(
+                seed.avatar,
+                onlineMatch?.avatar || latestMsg?.avatar,
+                cleanName,
+                e.currentTarget,
+              )}
+          >
             <ChatAvatar
               src={seed.avatar}
               alternateSrc={onlineMatch?.avatar || latestMsg?.avatar}
               name={cleanName}
               size="lg"
+              ring
             />
             {#if isOnline}
               {@const extModalFocused = onlineMatch ? onlineMatch.isFocused !== false : (profile?.isFocused !== false)}
@@ -950,31 +1148,33 @@ function formatMessageSummary(msg: ChatUserRecentMessage): string {
               {@const isExtFallback = extPresenceMode === "fallback"}
               <span
                 title={isExtFallback ? "在线" : extModalFocused ? "在线" : "离开"}
-                class="chat-online-dot {isExtFallback ? 'chat-online-dot--fallback' : extModalFocused ? '' : 'chat-online-dot--away'} absolute -bottom-0.5 -right-0.5 border-[1.5px] border-white/80 dark:border-neutral-900/80"
+                class="chat-online-dot {isExtFallback ? 'chat-online-dot--fallback' : extModalFocused ? '' : 'chat-online-dot--away'} absolute -bottom-0.5 -right-0.5 border-[1.5px] border-white/80 dark:border-neutral-900/80 pointer-events-none"
               ></span>
             {/if}
-          </div>
+          </button>
           <div class="min-w-0 flex-1">
             <div class="flex items-center gap-2 flex-wrap">
               <span class="text-base font-bold text-[var(--deep-text)] dark:text-white/90 break-words">
                 {cleanName}
               </span>
               <span class="chat-role-badge chat-role-badge--tag">🍵 互联茶友</span>
-              {#if seed.customBadges && seed.customBadges.length > 0}
-                {#each seed.customBadges as b, idx (`${b.text}:${idx}`)}
-                  <span class="chat-role-badge chat-role-badge--{b.color}">{b.text}</span>
+              {#if (remoteProfile?.customBadges ?? seed.customBadges)?.length}
+                {#each (remoteProfile?.customBadges ?? seed.customBadges ?? []) as b, idx (`${b.text}:${idx}`)}
+                  <span
+                    class="chat-role-badge chat-role-badge--{b.color}"
+                    style={b.color === 'site' && matchedSite?.color ? `--site-badge-color: ${matchedSite.color};` : undefined}
+                  >{b.text}</span>
                 {/each}
               {/if}
             </div>
             <div class="flex items-center gap-1.5 text-xs text-[var(--chat-meta-color)] mt-0.5 flex-wrap">
-              {#if !isOnline}
-                <span>{formatLastSeen(lastSeenAt)}</span>
-                <span>·</span>
-              {:else if (onlineMatch?.presenceMode ?? profile?.presenceMode ?? seed.presenceMode) !== "fallback" && (onlineMatch ? onlineMatch.isFocused === false : profile?.isFocused === false)}
-                <span>离开</span>
-                <span>·</span>
+              {#if !externalStatus || (!isOnline || isAway) && availability !== externalStatus}
+                <span>{availability}</span>
+                {#if externalStatus}<span aria-hidden="true">·</span>{/if}
               {/if}
-              <span>Matrix 联邦中继</span>
+              {#if externalStatus}
+                <span class="min-w-0 break-words [overflow-wrap:anywhere]">{externalStatus}</span>
+              {/if}
             </div>
           </div>
 
@@ -1007,7 +1207,12 @@ function formatMessageSummary(msg: ChatUserRecentMessage): string {
         </div>
       </div>
 
-      <!-- 2. 🍵 归属互联茶室 / 博客卡片 -->
+      <!-- 2. 站长专属：身份头衔管理（仅在本站显示） -->
+      {#if currentUser?.isAdmin}
+        {@render badgeManagerCard("🍵 互联茶友", "tag", true, matchedSite?.color)}
+      {/if}
+
+      <!-- 3. 🍵 归属互联茶室 / 博客卡片 -->
       <div class="rounded-xl bg-(--btn-regular-bg) p-3 border border-black/5 dark:border-white/10 space-y-2">
         <div class="flex items-center justify-between text-xs font-semibold text-[var(--chat-meta-color)]">
           <span class="flex items-center gap-1.5">
@@ -1036,10 +1241,10 @@ function formatMessageSummary(msg: ChatUserRecentMessage): string {
             {/if}
             <div class="min-w-0">
               <div class="font-bold text-xs text-[var(--deep-text)] dark:text-white/90 truncate">
-                {origin.siteName}
+                {matchedSite?.name || origin.siteName}
               </div>
               <div class="text-[0.6875rem] text-[var(--chat-meta-color)] truncate">
-                {matchedSite?.desc || `来自 ${origin.siteName} 互联聊天节点`}
+                {matchedSite?.desc || (matchedSite?.chatName && matchedSite.chatName !== matchedSite.name ? `${matchedSite.chatName} · 互联聊天节点` : `来自 ${origin.siteName} 互联聊天节点`)}
               </div>
             </div>
           </div>
@@ -1049,7 +1254,7 @@ function formatMessageSummary(msg: ChatUserRecentMessage): string {
               <a
                 href={matchedSite?.siteUrl || seed.url}
                 target="_blank"
-                rel="noopener noreferrer"
+                rel="noopener"
                 class="chat-btn-ghost px-2.5 py-1 text-xs shrink-0 text-[var(--chat-accent-text)] bg-(--primary)/10 hover:bg-(--primary)/20 rounded-lg no-underline font-medium transition-colors inline-flex items-center gap-0.5"
                 title="访问对方网站主页"
               >
@@ -1061,7 +1266,7 @@ function formatMessageSummary(msg: ChatUserRecentMessage): string {
               <a
                 href={matchedSite.chatUrl}
                 target="_blank"
-                rel="noopener noreferrer"
+                rel="noopener"
                 class="chat-btn-ghost px-2.5 py-1 text-xs shrink-0 text-[var(--chat-meta-color)] hover:text-[var(--chat-accent-text)] bg-black/5 dark:bg-white/10 hover:bg-(--primary)/15 rounded-lg no-underline font-medium transition-colors inline-flex items-center gap-0.5"
                 title="前往对方公开茶室"
               >
@@ -1078,15 +1283,23 @@ function formatMessageSummary(msg: ChatUserRecentMessage): string {
         <div class="grid grid-cols-2 gap-2 text-center">
           <div class="bg-black/3 dark:bg-white/5 p-2 rounded-lg">
             <div class="text-[0.6875rem] text-[var(--chat-meta-color)]">茶室发言</div>
-            <div class="font-bold text-sm text-[var(--deep-text)] dark:text-white/90 mt-0.5">
-              {userMessages.length} 条
-            </div>
+            {#if isLoading && !remoteProfile && totalMessageCount === 0}
+              <div class="h-4 bg-black/8 dark:bg-white/8 rounded w-10 mx-auto mt-1 animate-pulse"></div>
+            {:else}
+              <div class="font-bold text-sm text-[var(--deep-text)] dark:text-white/90 mt-0.5 tabular-nums">
+                {totalMessageCount} 条
+              </div>
+            {/if}
           </div>
           <div class="bg-black/3 dark:bg-white/5 p-2 rounded-lg">
             <div class="text-[0.6875rem] text-[var(--chat-meta-color)]">初次相识</div>
-            <div class="font-bold text-sm text-[var(--deep-text)] dark:text-white/90 mt-0.5 truncate">
-              {firstSeenAt ? formatJoinTime(firstSeenAt) : "本次会话"}
-            </div>
+            {#if isLoading && !remoteProfile && !firstSeenAt}
+              <div class="h-4 bg-black/8 dark:bg-white/8 rounded w-16 mx-auto mt-1 animate-pulse"></div>
+            {:else}
+              <div class="font-bold text-sm text-[var(--deep-text)] dark:text-white/90 mt-0.5 truncate">
+                {firstSeenAt ? formatJoinTime(firstSeenAt) : "本次会话"}
+              </div>
+            {/if}
           </div>
         </div>
 
@@ -1096,7 +1309,7 @@ function formatMessageSummary(msg: ChatUserRecentMessage): string {
             <a
               href={`https://matrix.to/#/${encodeURIComponent(extFullId)}`}
               target="_blank"
-              rel="noopener noreferrer"
+              rel="noopener"
               class="text-[var(--chat-accent-text)] hover:underline truncate font-mono"
             >
               {extFullId}
@@ -1121,14 +1334,23 @@ function formatMessageSummary(msg: ChatUserRecentMessage): string {
       <div class="rounded-xl bg-(--btn-regular-bg) p-3.5 border border-black/5 dark:border-white/10 space-y-2">
         <div class="text-xs font-semibold text-[var(--chat-meta-color)] flex items-center justify-between">
           <span>最近在茶室说了什么</span>
-          <span class="text-[0.6875rem] font-normal opacity-75">
-            共 {userMessages.length} 条
+          <span class="text-[0.6875rem] font-normal opacity-75 tabular-nums">
+            共 {totalMessageCount} 条
           </span>
         </div>
 
-        {#if recentMsgs.length === 0}
+        {#if isLoading && !remoteProfile && recentMsgs.length === 0}
+          <div class="space-y-1.5 py-1" aria-busy="true" aria-label="正在统计历史发言">
+            {#each [1, 2, 3] as skeletonIdx (skeletonIdx)}
+              <div class="p-2 rounded-lg bg-black/3 dark:bg-white/5 animate-pulse flex items-center justify-between gap-2">
+                <div class="h-3 bg-black/8 dark:bg-white/8 rounded-md w-3/4"></div>
+                <div class="h-2.5 bg-black/6 dark:bg-white/6 rounded-md w-12 shrink-0"></div>
+              </div>
+            {/each}
+          </div>
+        {:else if recentMsgs.length === 0}
           <div class="py-4 text-center text-xs text-[var(--chat-meta-color)]">
-            该茶友在当前加载记录中暂无发言~
+            该茶友暂无发言记录~
           </div>
         {:else}
           <div class="space-y-1.5">
@@ -1136,7 +1358,7 @@ function formatMessageSummary(msg: ChatUserRecentMessage): string {
               <div class="flex items-center justify-between gap-2 p-2 rounded-lg bg-black/3 dark:bg-white/5 hover:bg-black/5 dark:hover:bg-white/8 transition-colors">
                 <div class="min-w-0 flex-1">
                   <div class="text-xs text-[var(--deep-text)] dark:text-white/90 truncate">
-                    {m.content || (Array.isArray(m.attachments) && m.attachments.length > 0 ? "[发送了图片]" : "...")}
+                    {formatMessageSummary(m)}
                   </div>
                   <div class="text-[0.625rem] text-[var(--chat-meta-color)] mt-0.5">
                     {formatTrackTime(m.createdAt)}
@@ -1162,7 +1384,7 @@ function formatMessageSummary(msg: ChatUserRecentMessage): string {
     </div>
   {:else if isSpectator && seed}
     {@const isOnline = seed.online !== false}
-    {@const roomTitle = seed.roomId === "interconnect" ? "互联茶室" : seed.roomId === "chat" ? "闲聊" : (seed.roomId ? `#${seed.roomId}` : "当前房间")}
+    {@const roomTitle = chatRoomLabel(seed.roomId)}
     {@const isFocused = isOnline && seed.isFocused !== false}
     {@const visits = seed.totalVisits || seed.visitCount || 1}
     {@const isReturning = visits > 1}
@@ -1171,22 +1393,34 @@ function formatMessageSummary(msg: ChatUserRecentMessage): string {
       <!-- 1. 顶部身份卡片 -->
       <div class="rounded-xl bg-(--btn-regular-bg) p-3 border border-black/5 dark:border-white/10 space-y-2.5">
         <div class="flex items-center gap-3">
-          <div class="relative shrink-0">
+          <button
+            type="button"
+            class="chat-avatar-zoom-btn relative shrink-0"
+            aria-label="查看大图查看头像"
+            onclick={(e) =>
+              previewAvatar(
+                seed.avatar,
+                undefined,
+                seed.userKey || seed.name || "旁观者",
+                e.currentTarget,
+              )}
+          >
             <ChatAvatar
               src={seed.avatar}
               name={seed.userKey || seed.name || "旁观者"}
               size="lg"
+              ring
             />
             {#if isOnline}
               <span
-                class="chat-online-dot {isFocused ? '' : 'chat-online-dot--away'} absolute -bottom-0.5 -right-0.5 border-[1.5px] border-white/80 dark:border-neutral-900/80"
+                class="chat-online-dot {isFocused ? '' : 'chat-online-dot--away'} absolute -bottom-0.5 -right-0.5 border-[1.5px] border-white/80 dark:border-neutral-900/80 pointer-events-none"
               ></span>
             {:else}
               <span
-                class="w-2.5 h-2.5 rounded-full bg-neutral-400 absolute -bottom-0.5 -right-0.5 border-[1.5px] border-white/80 dark:border-neutral-900/80"
+                class="w-2.5 h-2.5 rounded-full bg-neutral-400 absolute -bottom-0.5 -right-0.5 border-[1.5px] border-white/80 dark:border-neutral-900/80 pointer-events-none"
               ></span>
             {/if}
-          </div>
+          </button>
           <div class="min-w-0 flex-1">
             <div class="flex items-center gap-2 flex-wrap">
               <span class="text-base font-bold text-[var(--deep-text)] dark:text-white/90 break-words">
@@ -1359,7 +1593,7 @@ function formatMessageSummary(msg: ChatUserRecentMessage): string {
           <div class="mt-2.5 pt-2 border-t border-[var(--chat-divider-color)]/60 text-[0.6875rem] text-[var(--chat-meta-color)] flex items-center justify-between gap-2">
             <span class="shrink-0">游历房间:</span>
             <span class="truncate font-medium text-[var(--deep-text)] dark:text-white/80">
-              {seed.roomsVisited.map((r) => (r === "interconnect" ? "互联茶室" : r === "chat" ? "闲聊" : r)).join("、")}
+              {seed.roomsVisited.map((r) => chatRoomLabel(r)).join("、")}
             </span>
           </div>
         {/if}
@@ -1383,6 +1617,7 @@ function formatMessageSummary(msg: ChatUserRecentMessage): string {
       </div>
     </div>
   {:else if profile}
+    {@const localDisplayName = stripSiteSuffix(profile.name) || profile.name}
     {@const safeProfileUrl = sanitizeChatUrl(profile.url, false)}
     {@const liveProfileOnline = onlineMembers.find((m) => m.userKey === profile.userKey)}
     {@const profileIsOnline = Boolean(liveProfileOnline ?? profile.online)}
@@ -1400,30 +1635,42 @@ function formatMessageSummary(msg: ChatUserRecentMessage): string {
         <!-- 头部名片与签名 -->
         <div class="rounded-xl bg-(--btn-regular-bg) p-3 space-y-2.5">
           <div class="flex items-center gap-3">
-            <div class="relative shrink-0">
+            <button
+              type="button"
+              class="chat-avatar-zoom-btn relative shrink-0"
+              aria-label={`查看大图查看 ${localDisplayName} 的头像`}
+              onclick={(e) =>
+                previewAvatar(
+                  profile.avatar,
+                  seed?.avatar || fallbackData?.profile.avatar,
+                  localDisplayName,
+                  e.currentTarget,
+                )}
+            >
               <ChatAvatar
                 src={profile.avatar}
                 alternateSrc={seed?.avatar || fallbackData?.profile.avatar}
-                name={profile.name}
+                name={localDisplayName}
                 size="lg"
+                ring
               />
               {#if profileIsOnline}
                 <span
                   title={profileIsFallback ? "在线" : profileIsFocused ? "在线" : "离开"}
-                  class="chat-online-dot {profileIsFallback ? 'chat-online-dot--fallback' : profileIsFocused ? '' : 'chat-online-dot--away'} w-3! h-3! absolute bottom-0 right-0 border-2 border-white dark:border-neutral-900"
+                  class="chat-online-dot {profileIsFallback ? 'chat-online-dot--fallback' : profileIsFocused ? '' : 'chat-online-dot--away'} w-3! h-3! absolute bottom-0 right-0 border-2 border-white dark:border-neutral-900 pointer-events-none"
                 ></span>
               {:else}
                 <span
                   title="离线"
-                  class="absolute bottom-0 right-0 w-3 h-3 rounded-full border-2 border-white dark:border-neutral-900 bg-neutral-400"
+                  class="absolute bottom-0 right-0 w-3 h-3 rounded-full border-2 border-white dark:border-neutral-900 bg-neutral-400 pointer-events-none"
                 ></span>
               {/if}
-            </div>
+            </button>
 
             <div class="min-w-0 flex-1">
               <div class="flex items-center gap-1.5 min-w-0 flex-wrap">
                 <span class="text-sm font-bold text-[var(--deep-text)] truncate">
-                  {profile.name}
+                  {stripSiteSuffix(profile.name) || profile.name}
                 </span>
                 <span class="chat-role-badge chat-role-badge--{profile.badgeType}">
                   {profile.badge}
@@ -1466,9 +1713,9 @@ function formatMessageSummary(msg: ChatUserRecentMessage): string {
                   </span>
                 {/if}
 
-                {#if roomId === "interconnect"}
+                {#if isInterconnectRoom(roomId)}
                   <span class="opacity-40 select-none">·</span>
-                  <span>本站 Matrix 节点</span>
+                  <span>来自本站</span>
                 {/if}
               </div>
             </div>
@@ -1488,7 +1735,7 @@ function formatMessageSummary(msg: ChatUserRecentMessage): string {
             <a
               href={safeProfileUrl}
               target="_blank"
-              rel="noopener noreferrer"
+              rel="noopener"
               class="chat-user-detail-subcard flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs text-[var(--chat-accent-text)] hover:border-(--primary)/50 transition-colors no-underline"
             >
               <span class="truncate">{safeProfileUrl}</span>
@@ -1496,7 +1743,7 @@ function formatMessageSummary(msg: ChatUserRecentMessage): string {
             </a>
           {/if}
 
-          {#if roomId === "interconnect" && localMatrixInfo}
+          {#if isInterconnectRoom(roomId) && localMatrixInfo}
             <div class="mt-2.5 pt-2 border-t border-[var(--chat-divider-color)]/60 text-[0.6875rem] text-[var(--chat-meta-color)] space-y-1">
               <div class="flex items-center justify-between gap-2">
                 <span class="shrink-0">Matrix 账号:</span>
@@ -1504,7 +1751,7 @@ function formatMessageSummary(msg: ChatUserRecentMessage): string {
                   <a
                     href={`https://matrix.to/#/${encodeURIComponent(localMatrixInfo.matrixId)}`}
                     target="_blank"
-                    rel="noopener noreferrer"
+                    rel="noopener"
                     class="text-[var(--chat-accent-text)] hover:underline truncate font-mono"
                   >
                     {localMatrixInfo.matrixId}
@@ -1536,10 +1783,10 @@ function formatMessageSummary(msg: ChatUserRecentMessage): string {
             </button>
           {:else}
             {@const isExternalProfile = Boolean(isExternalUser || matrixUserId || isExternalMatrixIdentity(profile))}
-            {@const mentionDisabled = isExternalProfile && roomId !== "interconnect"}
+            {@const mentionDisabled = isExternalProfile && !isInterconnectRoom(roomId)}
             {@const mentionDisplayName = isExternalProfile
-              ? resolveExternalOrigin({ name: profile.name, userKey: profile.userKey, badge: profile.badge, site: profile.site, siteUrl: profile.siteUrl, url: profile.url }, interconnectSites).cleanName || profile.name
-              : profile.name}
+              ? resolveExternalOrigin({ name: profile.name, userKey: profile.userKey, badge: profile.badge, site: profile.site, siteUrl: profile.siteUrl, url: profile.url }, interconnectSites).cleanName || stripSiteSuffix(profile.name) || profile.name
+              : stripSiteSuffix(profile.name) || profile.name}
             <button
               type="button"
               disabled={mentionDisabled}
@@ -1560,8 +1807,8 @@ function formatMessageSummary(msg: ChatUserRecentMessage): string {
           {/if}
         </div>
 
-        <!-- 站长专属：身份头衔管理（严格隔离：绝不允许设置站外/互联用户） -->
-        {#if currentUser?.isAdmin && profile && !isExternalUser && !matrixUserId && !profile.userKey.startsWith("matrix:") && !profile.userKey.startsWith("@")}
+        <!-- 站长专属：身份头衔管理（站内直接生效，站外用户仅在本站显示） -->
+        {#if currentUser?.isAdmin && profile}
           <div class="rounded-xl bg-(--btn-regular-bg) p-3 space-y-2.5 border border-amber-500/25 dark:border-amber-400/25">
             <div class="flex items-center justify-between gap-2">
               <div class="flex items-center gap-1.5 min-w-0">
@@ -1570,6 +1817,9 @@ function formatMessageSummary(msg: ChatUserRecentMessage): string {
                 </svg>
                 <span class="text-xs font-bold text-[var(--deep-text)] truncate">身份头衔管理</span>
                 <span class="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-600 dark:text-amber-400 font-semibold shrink-0">站长视角</span>
+                {#if isExternalUser || profile.userKey.startsWith("matrix:") || profile.userKey.startsWith("@")}
+                  <span class="text-[10px] text-[var(--chat-meta-color)] truncate">仅在本站显示</span>
+                {/if}
               </div>
               <span class="text-[11px] text-[var(--chat-meta-color)] shrink-0 font-medium">
                 {managedBadges.length}/3
@@ -1613,10 +1863,10 @@ function formatMessageSummary(msg: ChatUserRecentMessage): string {
                       <div class="flex items-center gap-2">
                         <input
                           type="text"
-                          maxlength={8}
+                          maxlength={20}
                           bind:value={managedBadges[idx].text}
                           oninput={() => (managedDirty = true)}
-                          placeholder="输入头衔（最多 8 字）"
+                          placeholder="输入头衔（最多 20 字）"
                           class="chat-auth-input text-xs py-1 px-2 h-7.5 flex-1 min-w-0"
                         />
                         <button
@@ -1662,6 +1912,23 @@ function formatMessageSummary(msg: ChatUserRecentMessage): string {
                             <span class="w-1.5 h-1.5 rounded-full bg-neutral-400 inline-block"></span>
                             <span>灰色</span>
                           </button>
+                          <button
+                            type="button"
+                            class="px-2 py-0.5 rounded text-[11px] font-medium border cursor-pointer transition-all flex items-center gap-1
+                              {badge.color === 'site'
+                                ? 'chat-role-badge--site shadow-xs font-semibold'
+                                : 'bg-transparent text-[var(--chat-meta-color)] border-transparent opacity-60 hover:opacity-100'}"
+                            onclick={() => {
+                              managedDirty = true;
+                              managedBadges[idx].color = 'site';
+                            }}
+                          >
+                            <span
+                              class="w-1.5 h-1.5 rounded-full inline-block"
+                              style="background: var(--primary);"
+                            ></span>
+                            <span>站点色</span>
+                          </button>
                         </div>
                       </div>
                     </div>
@@ -1695,27 +1962,43 @@ function formatMessageSummary(msg: ChatUserRecentMessage): string {
         <div class="grid grid-cols-2 gap-2">
           <div class="rounded-xl bg-(--btn-regular-bg) px-3 py-2 flex items-center justify-between gap-2">
             <span class="text-[11px] text-[var(--chat-meta-color)]">聊天发言</span>
-            <span class="text-xs font-bold text-[var(--deep-text)] tabular-nums">
-              {profile.stats.messageCount}
-            </span>
+            {#if isLoading && !remoteProfile && profile.stats.messageCount === 0}
+              <span class="inline-block w-8 h-3.5 bg-black/8 dark:bg-white/8 rounded-sm animate-pulse"></span>
+            {:else}
+              <span class="text-xs font-bold text-[var(--deep-text)] tabular-nums">
+                {profile.stats.messageCount}
+              </span>
+            {/if}
           </div>
           <div class="rounded-xl bg-(--btn-regular-bg) px-3 py-2 flex items-center justify-between gap-2">
             <span class="text-[11px] text-[var(--chat-meta-color)]">累计点歌</span>
-            <span class="text-xs font-bold text-[var(--deep-text)] tabular-nums">
-              {remoteProfile ? (remoteHasMore ? "统计中" : remoteTracks.length) : profile.stats.songRequestCount}
-            </span>
+            {#if isLoading && !remoteProfile && profile.stats.songRequestCount === 0}
+              <span class="inline-block w-8 h-3.5 bg-black/8 dark:bg-white/8 rounded-sm animate-pulse"></span>
+            {:else}
+              <span class="text-xs font-bold text-[var(--deep-text)] tabular-nums">
+                {profile.stats.songRequestCount}
+              </span>
+            {/if}
           </div>
           <div class="rounded-xl bg-(--btn-regular-bg) px-3 py-2 flex items-center justify-between gap-2">
             <span class="text-[11px] text-[var(--chat-meta-color)]">初次来访</span>
-            <span class="text-[11px] font-bold text-[var(--deep-text)] tabular-nums truncate">
-              {formatJoinTime(profile.firstSeenAt)}
-            </span>
+            {#if isLoading && !remoteProfile && !profile.firstSeenAt}
+              <span class="inline-block w-14 h-3.5 bg-black/8 dark:bg-white/8 rounded-sm animate-pulse"></span>
+            {:else}
+              <span class="text-[11px] font-bold text-[var(--deep-text)] tabular-nums truncate">
+                {formatJoinTime(profile.firstSeenAt)}
+              </span>
+            {/if}
           </div>
           <div class="rounded-xl bg-(--btn-regular-bg) px-3 py-2 flex items-center justify-between gap-2">
             <span class="text-[11px] text-[var(--chat-meta-color)]">最近活跃</span>
-            <span class="text-[11px] font-bold tabular-nums truncate {profileIsOnline ? (profileIsFallback ? 'text-[var(--chat-meta-color)]' : profileIsFocused ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400') : 'text-[var(--deep-text)]'}">
-              {profileIsOnline ? (profileIsFallback || profileIsFocused ? formatActiveStat(true, profile.lastSeenAt) : "离开") : formatActiveStat(false, profile.lastSeenAt)}
-            </span>
+            {#if isLoading && !remoteProfile && !profileIsOnline && !profile.lastSeenAt}
+              <span class="inline-block w-10 h-3.5 bg-black/8 dark:bg-white/8 rounded-sm animate-pulse"></span>
+            {:else}
+              <span class="text-[11px] font-bold tabular-nums truncate {profileIsOnline ? (profileIsFallback ? 'text-[var(--chat-meta-color)]' : profileIsFocused ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400') : 'text-[var(--deep-text)]'}">
+                {profileIsOnline ? (profileIsFallback || profileIsFocused ? formatActiveStat(true, profile.lastSeenAt) : "离开") : formatActiveStat(false, profile.lastSeenAt)}
+              </span>
+            {/if}
           </div>
         </div>
 
@@ -1811,7 +2094,15 @@ function formatMessageSummary(msg: ChatUserRecentMessage): string {
               点过的歌
             </span>
             <span class="px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-(--primary)/12 text-[var(--chat-accent-text)] tabular-nums">
-              {tracksLoadFailed ? "统计未完成" : remoteHasMore ? "正在统计" : `共 ${totalSongCount} 首`}
+              {typeof remoteProfile?.stats?.distinctTrackCount === "number"
+                ? `共 ${totalSongCount} 首`
+                : tracksLoadFailed
+                  ? "统计未完成"
+                  : remoteHasMore
+                    ? "正在统计"
+                    : isLoading && !remoteProfile
+                      ? "正在同步..."
+                      : `共 ${totalSongCount} 首`}
             </span>
           </div>
 
@@ -1842,7 +2133,22 @@ function formatMessageSummary(msg: ChatUserRecentMessage): string {
           onscroll={(e) => handleScrollNearBottom(e.currentTarget)}
         >
           {#if trackTab === "recent"}
-            {#if displayedTracks.length === 0}
+            {#if isLoading && !remoteProfile}
+              <div class="space-y-1.5 py-0.5" aria-busy="true" aria-label="正在同步点歌记录">
+                {#each [1, 2, 3, 4, 5] as skeletonIdx (skeletonIdx)}
+                  <div class="flex items-center gap-2.5 p-2 rounded-xl bg-(--btn-regular-bg)/50 animate-pulse">
+                    <span class="w-5 text-center text-[10px] text-transparent select-none shrink-0">
+                      0
+                    </span>
+                    <div class="w-9 h-9 rounded-lg bg-black/8 dark:bg-white/8 shrink-0"></div>
+                    <div class="min-w-0 flex-1 space-y-1.5">
+                      <div class="h-3.5 bg-black/8 dark:bg-white/8 rounded-md w-3/5"></div>
+                      <div class="h-2.5 bg-black/6 dark:bg-white/6 rounded-md w-2/5"></div>
+                    </div>
+                  </div>
+                {/each}
+              </div>
+            {:else if displayedTracks.length === 0}
               <div class="flex flex-col items-center justify-center py-8 px-4 text-center rounded-xl bg-(--btn-regular-bg)/60">
                 <div class="w-9 h-9 rounded-full bg-(--primary)/12 flex items-center justify-center text-sm text-(--primary) mb-2">
                   ♪
@@ -1922,7 +2228,20 @@ function formatMessageSummary(msg: ChatUserRecentMessage): string {
               </div>
             {/if}
           {:else if trackTab === "top"}
-            {#if topTracks.length === 0}
+            {#if isLoading && !remoteProfile}
+              <div class="space-y-1.5 py-0.5" aria-busy="true" aria-label="正在同步点歌排行">
+                {#each [1, 2, 3, 4, 5] as skeletonIdx (skeletonIdx)}
+                  <div class="flex items-center gap-2.5 p-2 rounded-xl bg-(--btn-regular-bg)/50 animate-pulse">
+                    <span class="w-5 text-center text-[10px] text-transparent select-none shrink-0">#0</span>
+                    <div class="w-9 h-9 rounded-lg bg-black/8 dark:bg-white/8 shrink-0"></div>
+                    <div class="min-w-0 flex-1 space-y-1.5">
+                      <div class="h-3.5 bg-black/8 dark:bg-white/8 rounded-md w-3/5"></div>
+                      <div class="h-2.5 bg-black/6 dark:bg-white/6 rounded-md w-2/5"></div>
+                    </div>
+                  </div>
+                {/each}
+              </div>
+            {:else if topTracks.length === 0}
               <div class="flex flex-col items-center justify-center py-8 px-4 text-center rounded-xl bg-(--btn-regular-bg)/60">
                 <div class="w-9 h-9 rounded-full bg-(--primary)/12 flex items-center justify-center text-sm text-(--primary) mb-2">
                   ♪

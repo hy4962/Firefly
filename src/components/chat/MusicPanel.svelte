@@ -64,7 +64,13 @@ import ChatAvatar from "./ChatAvatar.svelte";
 import ChatModal from "./ChatModal.svelte";
 import ChatTooltip from "./ChatTooltip.svelte";
 import { positionChatFloating } from "./chatFloating";
-import { fetchMusicHistory, formatClockSeconds, readStoredGuestToken } from "./chatClient";
+import {
+	fetchMusicHistory,
+	formatClockSeconds,
+	readStoredGuestToken,
+	stripSiteSuffix,
+} from "./chatClient";
+import { privateMusic } from "./chatPrivateMusic.svelte";
 import type {
 	ChatMentionCandidate,
 	ChatOnlineMember,
@@ -169,7 +175,7 @@ interface Props {
 		currentLyric?: string;
 	}) => void;
 	onAudioDiagnosticChange?: (diagnostic: LocalAudioDiagnostic | null) => void;
-	onNotify?: (message: string, tone?: "default" | "error" | "success") => void;
+	onNotify?: (message: string, tone?: "default" | "error" | "success" | "share") => void;
 	onClose?: () => void;
 }
 
@@ -195,7 +201,7 @@ const {
 	mentionMembers = [],
 	clockOffsetMs = 0,
 	serverNow,
-	initialVolume = 1,
+	initialVolume = 0.8,
 	initialListening = false,
 	onSearchOnline,
 	onEnqueueTrack,
@@ -224,21 +230,6 @@ const {
 	onShuffleRotation,
 	onClose,
 }: Props = $props();
-
-const initVol = untrack(() => {
-	try {
-		if (typeof window !== "undefined" && window.sessionStorage) {
-			const saved = window.sessionStorage.getItem("chat:player:volume");
-			if (saved !== null) {
-				const n = Number.parseFloat(saved);
-				if (Number.isFinite(n)) return Math.min(1, Math.max(0, n));
-			}
-		}
-	} catch {
-		// Ignore storage error
-	}
-	return Number.isFinite(initialVolume) ? Math.min(1, Math.max(0, initialVolume)) : 1;
-});
 
 type MusicTab = "player" | "search" | "playlist" | "history";
 type HistorySortMode = "recent" | "count";
@@ -338,7 +329,7 @@ function cyclePlayerPaneMode() {
 	}
 }
 let localDuration = $state(0);
-let volume = $state(initVol);
+const volume = $derived(privateMusic.volume);
 let coverLoadFailed = $state(false);
 
 // 搜索相关状态
@@ -402,9 +393,6 @@ const currentProviderOption = $derived(
 );
 
 // 歌单相关状态
-let featuredCollapsed = $state(false);
-let myCollapsed = $state(false);
-let membersCollapsed = $state(false);
 let featuredPlaylists = $state<PlaylistSummary[]>([]);
 let myPlaylists = $state<PlaylistSummary[]>([]);
 let membersPlaylists = $state<PlaylistSummary[]>([]);
@@ -475,10 +463,37 @@ const filteredRotationChoices = $derived(
 
 let rotationScrollTop = $state(0);
 let rotationViewportH = $state(400);
-const ROTATION_ROW_H = 62;
+let rotationRowPitch = $state(64);
 const VIRTUAL_ROTATION_THRESHOLD = 12;
 const rotationWindowMemo = createVirtualWindowMemo<PlaylistSummary>();
 let rotationScrollRaf: number | null = null;
+let rotationRowsEl: HTMLDivElement | null = $state(null);
+
+$effect(() => {
+	const el = rotationRowsEl;
+	if (!el) return;
+	const measure = () => {
+		const rows = el.querySelectorAll<HTMLElement>(".chat-rotation-row");
+		if (rows.length >= 2) {
+			const pitch = Math.round(
+				rows[1].getBoundingClientRect().top - rows[0].getBoundingClientRect().top,
+			);
+			if (pitch > 0 && pitch !== rotationRowPitch) {
+				rotationRowPitch = pitch;
+			}
+		} else if (rows.length === 1) {
+			const gap = window.innerWidth >= 640 ? 8 : 6;
+			const pitch = Math.round(rows[0].getBoundingClientRect().height + gap);
+			if (pitch > 0 && pitch !== rotationRowPitch) {
+				rotationRowPitch = pitch;
+			}
+		}
+	};
+	measure();
+	const observer = new ResizeObserver(measure);
+	observer.observe(el);
+	return () => observer.disconnect();
+});
 
 function handleRotationScroll(e: Event) {
 	const el = e.currentTarget as HTMLElement | null;
@@ -496,25 +511,26 @@ function handleRotationScroll(e: Event) {
 const rotationChoicesVirtual = $derived.by(() => {
 	const list = filteredRotationChoices;
 	const len = list.length;
+	const rowH = Math.max(48, rotationRowPitch);
 	if (len <= VIRTUAL_ROTATION_THRESHOLD) {
-		return rotationWindowMemo(list, `${len}:0:${len}`, () => ({
+		return rotationWindowMemo(list, `${len}:0:${len}:${rowH}`, () => ({
 			items: list,
 			start: 0,
 			topSpacerPx: 0,
 			bottomSpacerPx: 0,
 		}));
 	}
-	const rawStart = Math.floor(rotationScrollTop / ROTATION_ROW_H) - 6;
+	const rawStart = Math.floor(rotationScrollTop / rowH) - 6;
 	const STEP = 2;
 	const steppedStart = Math.max(0, Math.floor(rawStart / STEP) * STEP);
-	const visibleCount = Math.ceil(rotationViewportH / ROTATION_ROW_H) + 12 + STEP;
+	const visibleCount = Math.ceil(rotationViewportH / rowH) + 12 + STEP;
 	const start = steppedStart;
 	const end = Math.min(len, start + visibleCount);
-	return rotationWindowMemo(list, `${len}:${start}:${end}`, () => ({
+	return rotationWindowMemo(list, `${len}:${start}:${end}:${rowH}`, () => ({
 		items: list.slice(start, end),
 		start,
-		topSpacerPx: start * ROTATION_ROW_H,
-		bottomSpacerPx: Math.max(0, (len - end) * ROTATION_ROW_H),
+		topSpacerPx: start * rowH,
+		bottomSpacerPx: Math.max(0, (len - end) * rowH),
 	}));
 });
 function normalizeRotationPlaylistIds(setting: RoomRotation | null): string[] {
@@ -599,14 +615,12 @@ let isCompactPlaylistHeader = $state(false);
 let playlistScrollTop = $state(0);
 let playlistViewportH = $state(480);
 let musicPanelEl: HTMLElement | null = $state(null);
-let playlistRowHeight = $state(52);
-let desktopPlaylistRowHeight = 52;
-let playlistScrollRaf: number | null = null;
+let playlistRowHeight = $state(56);
+let desktopPlaylistRowHeight = 56;
 
 let historyScrollEl: HTMLDivElement | null = $state(null);
 let historyScrollTop = $state(0);
 let historyViewportH = $state(480);
-let historyScrollRaf: number | null = null;
 let lastHistoryLoadCheck = Number.NEGATIVE_INFINITY;
 
 // 歌词状态
@@ -637,6 +651,7 @@ let isFavToggling = $state(false);
 let isFavAnimating = $state(false);
 let collectiveFilterUserKey = $state("");
 let showCollectiveUserDropdown = $state(false);
+let showPlaylistMoreMenu = $state(false);
 let openFavoritersKey = $state("");
 const activeFilterFavoriterName = $derived.by(() => {
 	if (!collectiveFilterUserKey) return "";
@@ -761,7 +776,6 @@ async function handleToggleFavoriteTrack(rawTrack?: ChatMusicTrack | PlaylistTra
 			if (track.id) nextIds.add(track.id);
 			if (res.track?.id) nextIds.add(res.track.id);
 			if (taKey) nextTAs.add(taKey);
-			onNotify?.(`已将《${track.title}》收藏到全站共享收藏`, "success");
 
 			// 触发星星爆发动效
 			const nextSparkles = new Set(favSparkleTrackIds);
@@ -786,7 +800,6 @@ async function handleToggleFavoriteTrack(rawTrack?: ChatMusicTrack | PlaylistTra
 			if (track.id) nextIds.delete(track.id);
 			if (res.track?.id) nextIds.delete(res.track.id);
 			if (taKey) nextTAs.delete(taKey);
-			onNotify?.(`已取消收藏《${track.title}》`, "success");
 
 			// 取消收藏时立即清除星星动效
 			const nextSparkles = new Set(favSparkleTrackIds);
@@ -837,25 +850,95 @@ async function toggleFavoriteCurrentTrack(): Promise<void> {
 	}
 }
 
+let sharingIds = $state<string[]>([]);
+
+async function shareFromPanel(track: ChatMusicTrack, menu = false) {
+	if (!onShareTrack || sharingIds.includes(track.id)) return;
+	sharingIds = [...sharingIds, track.id];
+	const activeMenu = trackContextMenu;
+	try {
+		if (await onShareTrack(track) && menu && trackContextMenu === activeMenu) closeTrackContextMenu();
+	} finally {
+		sharingIds = sharingIds.filter(id => id !== track.id);
+	}
+}
+
 let trackContextMenu = $state<{
 	track: ChatMusicTrack;
 	x: number;
 	y: number;
+	rawX: number;
+	rawY: number;
 } | null>(null);
+let trackContextMenuScrollTargets: Set<EventTarget> | null = null;
 let trackLongPressTimer: ReturnType<typeof setTimeout> | null = null;
 let trackLongPressStart = { x: 0, y: 0 };
 
-function openTrackContextMenu(track: ChatMusicTrack, clientX: number, clientY: number) {
+function openTrackContextMenu(
+	track: ChatMusicTrack,
+	clientX: number,
+	clientY: number,
+	anchorEl?: HTMLElement | null,
+) {
 	if (typeof window === "undefined") return;
+	const scrollTargets = new Set<EventTarget>([window, document]);
+	if (document.documentElement) scrollTargets.add(document.documentElement);
+	if (document.body) scrollTargets.add(document.body);
+	for (let el: HTMLElement | null = anchorEl ?? null; el; el = el.parentElement) {
+		scrollTargets.add(el);
+	}
+	trackContextMenuScrollTargets = scrollTargets;
 	const menuW = 196;
 	const menuH = 186;
 	const pad = 10;
-	const x = Math.min(Math.max(pad, clientX), Math.max(pad, window.innerWidth - menuW - pad));
-	const y = Math.min(Math.max(pad, clientY), Math.max(pad, window.innerHeight - menuH - pad));
-	trackContextMenu = { track, x, y };
+	const x =
+		clientX + menuW + pad > window.innerWidth
+			? Math.max(pad, clientX - menuW)
+			: Math.max(pad, clientX);
+	const y =
+		clientY + menuH + pad > window.innerHeight
+			? Math.max(pad, clientY - menuH)
+			: Math.max(pad, clientY);
+	trackContextMenu = { track, x, y, rawX: clientX, rawY: clientY };
+}
+
+function placeTrackContextMenu(node: HTMLDivElement) {
+	const layer = document.getElementById("chat-modal-layer") ?? document.body;
+	if (node.parentElement !== layer) {
+		layer.appendChild(node);
+	}
+	const alignToViewport = () => {
+		if (!trackContextMenu || typeof window === "undefined") return;
+		const rect = node.getBoundingClientRect();
+		const menuW = rect.width || 192;
+		const menuH = rect.height || 186;
+		const pad = 10;
+		const { rawX, rawY } = trackContextMenu;
+		const nextX =
+			rawX + menuW + pad > window.innerWidth
+				? Math.max(pad, rawX - menuW)
+				: Math.max(pad, rawX);
+		const nextY =
+			rawY + menuH + pad > window.innerHeight
+				? Math.max(pad, rawY - menuH)
+				: Math.max(pad, rawY);
+		if (nextX !== trackContextMenu.x || nextY !== trackContextMenu.y) {
+			trackContextMenu = { ...trackContextMenu, x: nextX, y: nextY };
+		}
+	};
+	alignToViewport();
+	return {
+		update() {
+			alignToViewport();
+		},
+		destroy() {
+			node.remove();
+		},
+	};
 }
 
 function closeTrackContextMenu() {
+	trackContextMenuScrollTargets = null;
 	trackContextMenu = null;
 }
 
@@ -869,7 +952,12 @@ function cancelTrackLongPress() {
 function handleTrackRowContextMenu(event: MouseEvent, track: ChatMusicTrack) {
 	event.preventDefault();
 	event.stopPropagation();
-	openTrackContextMenu(track, event.clientX, event.clientY);
+	openTrackContextMenu(
+		track,
+		event.clientX,
+		event.clientY,
+		event.currentTarget as HTMLElement | null,
+	);
 }
 
 function handleTrackRowPointerDown(event: PointerEvent, track: ChatMusicTrack) {
@@ -878,9 +966,10 @@ function handleTrackRowPointerDown(event: PointerEvent, track: ChatMusicTrack) {
 	trackLongPressStart = { x: event.clientX, y: event.clientY };
 	const cx = event.clientX;
 	const cy = event.clientY;
+	const anchorEl = event.currentTarget as HTMLElement | null;
 	trackLongPressTimer = setTimeout(() => {
 		trackLongPressTimer = null;
-		openTrackContextMenu(track, cx, cy);
+		openTrackContextMenu(track, cx, cy, anchorEl);
 	}, 480);
 }
 
@@ -898,24 +987,39 @@ async function copyTrackInfo(track: ChatMusicTrack) {
 	const text = `${track.title} - ${track.artist || "未知歌手"}`;
 	try {
 		await navigator.clipboard.writeText(text);
-		onNotify?.(`已复制：${text}`, "success");
+		onNotify?.(`已复制：${text}`, "default");
 	} catch {
 		onNotify?.("复制失败，请手动复制", "error");
 	}
 }
 
 $effect(() => {
-	if (!trackContextMenu) return;
+	if (!trackContextMenu) {
+		trackContextMenuScrollTargets = null;
+		return;
+	}
 	const onPointerDown = (e: PointerEvent) => {
 		const target = e.target as HTMLElement | null;
 		if (target?.closest("[data-track-context-menu]")) return;
-		trackContextMenu = null;
+		closeTrackContextMenu();
 	};
 	const onKeyDown = (e: KeyboardEvent) => {
-		if (e.key === "Escape") trackContextMenu = null;
+		if (e.key === "Escape") closeTrackContextMenu();
 	};
-	const onScroll = () => {
-		trackContextMenu = null;
+	const onScroll = (e: Event) => {
+		const target = e.target;
+		// Only close when the clicked row's own scroll container or the page scrolls,
+		// so automatic lyric scrolling or background chat scrolling does not dismiss the menu.
+		if (trackContextMenuScrollTargets && target) {
+			if (!trackContextMenuScrollTargets.has(target)) return;
+		} else if (
+			lyricsContainer &&
+			target instanceof Node &&
+			(target === lyricsContainer || lyricsContainer.contains(target))
+		) {
+			return;
+		}
+		closeTrackContextMenu();
 	};
 	window.addEventListener("pointerdown", onPointerDown, true);
 	window.addEventListener("keydown", onKeyDown);
@@ -1345,23 +1449,19 @@ $effect(() => {
 });
 
 function handleHistoryScroll(): void {
-	if (!historyScrollEl || historyScrollRaf !== null) return;
-	historyScrollRaf = requestAnimationFrame(() => {
-		historyScrollRaf = null;
-		if (!historyScrollEl) return;
-		historyScrollTop = historyScrollEl.scrollTop;
+	if (!historyScrollEl) return;
+	historyScrollTop = historyScrollEl.scrollTop;
 
-		// 边滚动边加载：当距离底部小于 260px 时，自动加载下一页 100 首。
-		// 读取 scrollHeight 会触发布局，限制为每 150ms 最多检查一次。
-		const now = performance.now();
-		if (now - lastHistoryLoadCheck >= 150) {
-			lastHistoryLoadCheck = now;
-			const { scrollTop, scrollHeight, clientHeight } = historyScrollEl;
-			if (scrollHeight - (scrollTop + clientHeight) < 260) {
-				void loadHistoryPage(historyFilterType, true);
-			}
+	// 边滚动边加载：当距离底部小于 260px 时，自动加载下一页 100 首。
+	// 读取 scrollHeight 会触发布局，限制为每 150ms 最多检查一次。
+	const now = performance.now();
+	if (now - lastHistoryLoadCheck >= 150) {
+		lastHistoryLoadCheck = now;
+		const { scrollTop, scrollHeight, clientHeight } = historyScrollEl;
+		if (scrollHeight - (scrollTop + clientHeight) < 260) {
+			void loadHistoryPage(historyFilterType, true);
 		}
-	});
+	}
 }
 $effect(() => {
 	const el = playlistScrollEl;
@@ -1407,7 +1507,7 @@ const progressRatio = $derived(
 		? Math.min(1, Math.max(0, roomElapsed / effectiveDuration))
 		: 0,
 );
-const volumeRatio = $derived(isListening ? volume : 0);
+const volumeRatio = $derived(volume);
 
 const queuedTrackIds = $derived(new Set(queue.map((item) => item.track.id)));
 
@@ -1619,7 +1719,7 @@ function formatPlaylistDate(ts: number): string {
 }
 
 function canManagePlaylist(playlist: PlaylistSummary | null): boolean {
-	if (!playlist || !personalPlaylistAuth || !currentUser) return false;
+	if (!playlist || playlist.id === "pl_collective_favorites" || !personalPlaylistAuth || !currentUser) return false;
 	return currentUser.isAdmin || playlist.ownerKey === currentUser.userKey;
 }
 
@@ -1975,6 +2075,7 @@ async function openPlaylistDetail(
 ): Promise<void> {
 	if (!chatServerUrl) return;
 	const isNewPlaylist = selectedPlaylist?.id !== playlistId;
+	if (isNewPlaylist) showPlaylistMoreMenu = false;
 	const requestSeq = ++playlistDetailRequestSeq;
 	cancelPlaylistDetailPrefetch();
 	const auth = personalPlaylistAuth;
@@ -2179,12 +2280,13 @@ async function handleRefreshPlaylist(playlist: PlaylistSummary): Promise<void> {
 			fresh.payload,
 		);
 		if (personalPlaylistAuth !== auth) return;
-		onNotify?.(`已刷新《${updated.title}》（共 ${updated.trackCount} 首）`, "success");
 		invalidatePlaylistCaches(playlist.id);
-		void loadPlaylists(true);
+		await loadPlaylists(true);
 		if (selectedPlaylist?.id === playlist.id) {
 			await openPlaylistDetail(playlist.id, true, updated);
 		}
+		if (personalPlaylistAuth !== auth) return;
+		onNotify?.(`已刷新《${updated.title}》（共 ${updated.trackCount} 首）`, "success");
 	} catch (err) {
 		onNotify?.(err instanceof Error ? err.message : "刷新歌单失败", "error");
 	} finally {
@@ -2263,8 +2365,8 @@ async function handleSaveRotation() {
 	try {
 		rotation = await saveRoomRotation(chatServerUrl, roomId, { kind: "waline", token: walineToken }, setting);
 		rotationExpanded = false;
-		onNotify?.("已保存本房间的轮播设置", "success");
 		await loadPlaylists(true);
+		onNotify?.("已保存本房间的轮播设置", "success");
 	} catch (error) {
 		rotationError = error instanceof Error ? error.message : "保存失败，请重试";
 	} finally {
@@ -2302,6 +2404,8 @@ async function handleTogglePlaylistFlag(
 				updatedAt: updated.updatedAt,
 			};
 		}
+		invalidatePlaylistCaches(playlist.id);
+		await loadPlaylists(true);
 		if (flag === "isPublic") {
 			onNotify?.(
 				updated.isPublic
@@ -2317,8 +2421,6 @@ async function handleTogglePlaylistFlag(
 				"success",
 			);
 		}
-		invalidatePlaylistCaches(playlist.id);
-		await loadPlaylists(true);
 	} catch (err) {
 		onNotify?.(err instanceof Error ? err.message : "更新歌单权限失败", "error");
 	} finally {
@@ -2352,9 +2454,9 @@ async function handleDeletePlaylist(playlist: PlaylistSummary): Promise<void> {
 			selectedPlaylist = null;
 			playlistTrackFilter = "";
 		}
-		onNotify?.(`已删除歌单《${playlist.title}》`, "success");
 		invalidatePlaylistCaches(playlist.id);
 		await loadPlaylists(true);
+		onNotify?.(`已删除歌单《${playlist.title}》`, "success");
 	} catch (err) {
 		onNotify?.(err instanceof Error ? err.message : "删除歌单失败", "error");
 	} finally {
@@ -2536,24 +2638,21 @@ $effect(() => {
 function handlePlaylistScroll(e: Event): void {
 	const el = e.currentTarget as HTMLDivElement | null;
 	if (!el) return;
-	if (playlistScrollRaf !== null) return;
-	playlistScrollRaf = requestAnimationFrame(() => {
-		playlistScrollRaf = null;
-		if (!playlistScrollEl) return;
-		playlistScrollTop = playlistScrollEl.scrollTop;
-	});
+	playlistScrollTop = el.scrollTop;
 }
 
 // 歌单与历史共用列表行距，跨手机断点时同步虚拟滚动的估算。
 $effect(() => {
 	const el = musicPanelEl;
 	if (!el) return;
-	if (playlistScrollEl) desktopPlaylistRowHeight = 50;
 	const phoneQuery = window.matchMedia("(width < 768px)");
 	const syncRowH = () => {
-		playlistRowHeight =
+		const nextH =
 			Number.parseFloat(getComputedStyle(el).getPropertyValue("--chat-track-row-pitch")) ||
 			desktopPlaylistRowHeight;
+		if (nextH > 0 && nextH !== playlistRowHeight) {
+			playlistRowHeight = nextH;
+		}
 	};
 	syncRowH();
 	phoneQuery.addEventListener("change", syncRowH);
@@ -2792,6 +2891,7 @@ async function scrollLyricToCenter(index: number, instant = false) {
 function updateMediaSessionMetadata() {
 	if (typeof navigator === "undefined" || !("mediaSession" in navigator) || typeof MediaMetadata === "undefined")
 		return;
+	if (privateMusic.ownsMediaSession) return;
 	if (!hasJoinedAudio || !currentPlay) return;
 
 	const coverUrl = currentPlay.track.cover
@@ -2841,6 +2941,7 @@ function unregisterMediaSessionHandlers() {
 function registerMediaSessionHandlers() {
 	if (typeof navigator === "undefined" || !("mediaSession" in navigator))
 		return;
+	if (privateMusic.ownsMediaSession) return;
 
 	const actions: [MediaSessionAction, MediaSessionActionHandler | null][] = [
 		["play", () => {
@@ -2861,6 +2962,13 @@ function registerMediaSessionHandlers() {
 			// Some browser implementations expose only a subset of media actions.
 		}
 	}
+	if (typeof navigator.mediaSession.setPositionState === "function") {
+		try {
+			navigator.mediaSession.setPositionState();
+		} catch {
+			// ignore
+		}
+	}
 }
 
 function muteLocally() {
@@ -2869,10 +2977,15 @@ function muteLocally() {
 }
 function startOrResumeAudio() {
 	if (!audioEl || (!currentPlay?.track.streamUrl && !currentPlay?.track.proxyUrl)) return;
-	if (volume === 0) volume = 0.5;
+	if (typeof window !== "undefined") {
+		window.dispatchEvent(new CustomEvent("lx-chat-music-preview-stop"));
+	}
+	if (volume === 0) {
+		privateMusic.setVolume(0.5, { unmuteIfActive: false });
+	}
 	hasJoinedAudio = true;
 	audioEl.muted = false;
-	player?.setVolume(volume);
+	player?.setVolume(privateMusic.volume);
 	player?.listen();
 	registerMediaSessionHandlers();
 	updateMediaSessionMetadata();
@@ -2929,22 +3042,14 @@ function handleVolumeKeyDown(e: KeyboardEvent) {
 
 function handleVolumeInput(value: number) {
 	const clamped = Math.min(1, Math.max(0, value));
-	volume = clamped;
-	try {
-		if (typeof window !== "undefined" && window.sessionStorage) {
-			window.sessionStorage.setItem("chat:player:volume", String(clamped));
-		}
-	} catch {
-		// Ignore storage error
-	}
-	if (clamped > 0 && !isListening) {
-		startOrResumeAudio();
-	} else if (clamped === 0 && isListening) {
-		muteLocally();
-	} else if (player) {
-		player.setVolume(clamped);
-	}
+	privateMusic.setVolume(clamped, { unmuteIfActive: false });
+	player?.setVolume(clamped);
 }
+
+$effect(() => {
+	const loudness = volume;
+	player?.setVolume(loudness);
+});
 
 // The controller exclusively owns playback; this effect only supplies room state.
 $effect(() => {
@@ -3103,8 +3208,9 @@ async function runSearch(q: string, bypassCache = false, provider: SearchProvide
 					fallbackHasMore = ytRes.hasMore;
 					searchResultProvider = "youtube";
 				}
-			} catch {
-				// Fallback error quietly ignored
+			} catch (err) {
+				if (controller.signal.aborted) return;
+				throw new Error(`当前曲库未返回歌曲，YouTube Music 补查失败：${err instanceof Error ? err.message : "服务暂时不可用"}`);
 			}
 		}
 
@@ -3114,7 +3220,7 @@ async function runSearch(q: string, bypassCache = false, provider: SearchProvide
 			const oldest = searchResultCache.keys().next().value;
 			if (oldest !== undefined) searchResultCache.delete(oldest);
 		}
-		searchResultCache.set(cacheKey, {
+		if (tracks.length) searchResultCache.set(cacheKey, {
 			tracks,
 			hasMore: resultHasMore,
 			provider: searchResultProvider,
@@ -3226,24 +3332,10 @@ async function requestTrack(song: ChatMusicTrack, anchor?: HTMLElement) {
 		const accepted = await onEnqueueTrack(song, anchor);
 		if (!accepted) {
 			if (pendingAutoUnmuteTrackId === song.id) pendingAutoUnmuteTrackId = "";
-			const next = new Set(enqueuingTrackIds);
-			for (const k of keysToAdd) next.delete(k);
-			enqueuingTrackIds = next;
 		} else {
 			selectQueueTab("request");
-			window.setTimeout(() => {
-				let changed = false;
-				const next = new Set(enqueuingTrackIds);
-				for (const k of keysToAdd) {
-					if (next.has(k)) {
-						next.delete(k);
-						changed = true;
-					}
-				}
-				if (changed) enqueuingTrackIds = next;
-			}, 3500);
 		}
-	} catch {
+	} finally {
 		const next = new Set(enqueuingTrackIds);
 		for (const k of keysToAdd) next.delete(k);
 		enqueuingTrackIds = next;
@@ -3308,6 +3400,9 @@ onMount(() => {
 		if (showCollectiveUserDropdown && !target?.closest("[data-collective-filter-wrap]")) {
 			showCollectiveUserDropdown = false;
 		}
+		if (showPlaylistMoreMenu && !target?.closest("[data-playlist-more-wrap]")) {
+			showPlaylistMoreMenu = false;
+		}
 		if (openFavoritersKey && !target?.closest("[data-favoriters-wrap]")) {
 			openFavoritersKey = "";
 		}
@@ -3316,6 +3411,7 @@ onMount(() => {
 		if (e.key === "Escape") {
 			if (showRequesterFilter) showRequesterFilter = false;
 			if (showCollectiveUserDropdown) showCollectiveUserDropdown = false;
+			if (showPlaylistMoreMenu) showPlaylistMoreMenu = false;
 			openFavoritersKey = "";
 		}
 	};
@@ -3346,12 +3442,6 @@ onMount(() => {
 			window.clearTimeout(switchingQueueTimer);
 			switchingQueueTimer = null;
 		}
-		if (playlistScrollRaf !== null) {
-			window.cancelAnimationFrame(playlistScrollRaf);
-		}
-		if (historyScrollRaf !== null) {
-			window.cancelAnimationFrame(historyScrollRaf);
-		}
 		if (rotationScrollRaf !== null) {
 			window.cancelAnimationFrame(rotationScrollRaf);
 		}
@@ -3368,6 +3458,10 @@ export function toggleListenControl(): void {
 
 export function startListeningControl(): void {
 	if (!isListening) startOrResumeAudio();
+}
+
+export function pauseListeningControl(): void {
+	if (isListening || listenIntent) muteLocally();
 }
 
 export function openPlayerTab(): void {
@@ -3397,7 +3491,13 @@ $effect(() => {
 	untrack(() => {
 		controller.setVolume(volume);
 		controller.setTrack(currentPlay);
-		if (shouldInitialListen) { hasJoinedAudio = true; controller.listen(); }
+		if (shouldInitialListen) {
+			if (typeof window !== "undefined") {
+				window.dispatchEvent(new CustomEvent("lx-chat-music-preview-stop"));
+			}
+			hasJoinedAudio = true;
+			controller.listen();
+		}
 	});
 	return () => { controller.destroy(); if (player === controller) player = undefined; };
 });
@@ -3597,11 +3697,15 @@ $effect(() => {
   {/snippet}
 
   {#snippet rotationTrackRow(item: RotationQueueItem, index?: number)}
+    {@const platform = item.sourcePlatform || item.id.split(":")[0]}
     {@const toTrack: ChatMusicTrack = {
       id: item.id,
-      provider: "qq",
-      sourceId: item.sourceTrackId || item.id.replace(/^qq:/, ""),
-      sourcePlatform: (item.sourcePlatform as any) || "qqmusic",
+      provider: platform === "qqmusic" ? "qq" : platform,
+      sourceId: item.sourceTrackId || item.id.replace(/^[a-z_]+:/i, ""),
+      sourcePlatform: platform,
+      sourceTrackId: item.sourceTrackId,
+      isrc: item.isrc,
+      playlistId: item.sourcePlaylistId,
       title: item.title,
       artist: item.artist,
       album: item.album || "",
@@ -3610,7 +3714,14 @@ $effect(() => {
     }}
     {@const action = rotationAction?.entryId === (item.entryId ?? item.id) ? rotationAction : undefined}
     {@const isCurrent = item.entryId ? currentPlay?.track.id === item.id : isTrackCurrent(toTrack)}
-    <div class="flex items-center gap-2 py-1.5 px-2 rounded-lg hover:bg-black/5 dark:hover:bg-white/5 transition-colors">
+    <div
+      class="flex items-center gap-2 py-1.5 px-2 rounded-lg hover:bg-black/5 dark:hover:bg-white/5 transition-colors"
+      oncontextmenu={(event) => handleTrackRowContextMenu(event, toTrack)}
+      onpointerdown={(event) => handleTrackRowPointerDown(event, toTrack)}
+      onpointermove={handleTrackRowPointerMove}
+      onpointerup={cancelTrackLongPress}
+      onpointercancel={cancelTrackLongPress}
+    >
       <div class="chat-music-thumb-small w-8 h-8 rounded-md overflow-hidden shrink-0 bg-(--primary)/10 flex items-center justify-center">
         {#if item.pic}
           <img src={resolveMusicThumbUrl(item.pic)} alt="" loading="lazy" decoding="async" class="w-full h-full object-cover" />
@@ -3701,7 +3812,7 @@ $effect(() => {
 
     {#if action && !action.pending}
       <div class="flex flex-wrap items-center gap-x-2 px-2 pb-1 text-xs text-[var(--chat-meta-color)]">
-        <span role="status">{action.offer ? "暂未找到原版本音源" : action.message}</span>
+        <span role="status">{action.message || (action.offer ? "已找到可选版本" : "")}</span>
         {#if action.offer}
           <button type="button" class="btn-regular rounded-md px-2 py-1.5 font-medium text-[var(--chat-accent-text)]" onclick={() => onOpenRotationOffer?.()}>
             查看可播版本
@@ -3739,7 +3850,7 @@ $effect(() => {
     {@const isToggling = songLookupKey ? favoriteTogglingTrackIds.has(songLookupKey) : false}
     {@const hasSparkle = songLookupKey ? favSparkleTrackIds.has(songLookupKey) : false}
     <div
-      class="chat-music-track-row chat-virtual-row flex items-center gap-3 md:gap-2.5 p-2.5 md:p-2 rounded-xl md:rounded-lg hover:bg-black/5 dark:hover:bg-white/5 transition-colors"
+      class="chat-music-track-row flex items-center gap-3 md:gap-2.5 p-2.5 md:p-2 rounded-xl md:rounded-lg hover:bg-black/5 dark:hover:bg-white/5 transition-colors"
       oncontextmenu={(event) => handleTrackRowContextMenu(event, song)}
       onpointerdown={(event) => handleTrackRowPointerDown(event, song)}
       onpointermove={handleTrackRowPointerMove}
@@ -3965,7 +4076,14 @@ $effect(() => {
   {/snippet}
 
   {#snippet queuedTrackRow(item: QueueEntry)}
-    <div class="flex items-center gap-2 py-1.5 px-2 rounded-lg hover:bg-black/5 dark:hover:bg-white/5 transition-colors">
+    <div
+      class="flex items-center gap-2 py-1.5 px-2 rounded-lg hover:bg-black/5 dark:hover:bg-white/5 transition-colors"
+      oncontextmenu={(event) => handleTrackRowContextMenu(event, item.track)}
+      onpointerdown={(event) => handleTrackRowPointerDown(event, item.track)}
+      onpointermove={handleTrackRowPointerMove}
+      onpointerup={cancelTrackLongPress}
+      onpointercancel={cancelTrackLongPress}
+    >
       <div class="chat-music-thumb-small w-8 h-8 rounded-md overflow-hidden shrink-0 bg-(--primary)/10 flex items-center justify-center">
         {#if item.track.cover}
           <img src={resolveMusicThumbUrl(item.track.cover)} alt="" loading="lazy" decoding="async" class="w-full h-full object-cover" />
@@ -3983,16 +4101,18 @@ $effect(() => {
             <span title={'替代《' + item.track.rotationReplacement.title + '》'}>替代《{item.track.rotationReplacement.title}》 · </span>
           {/if}
           {#if item.requesterKey && onOpenUserProfile}
+            {@const cleanReqName = stripSiteSuffix(item.requesterName) || item.requesterName}
             <button
               type="button"
               class="p-0 border-none bg-transparent text-inherit hover:text-[var(--primary)] cursor-pointer text-[12px] xl:text-[11px] inline"
-              onclick={() => openRequesterProfile(item.requesterKey, item.requesterName)}
-              title={`点歌人：${item.requesterName}`}
+              onclick={() => openRequesterProfile(item.requesterKey, cleanReqName)}
+              title={`点歌人：${cleanReqName}`}
             >
-              {item.requesterName}
+              {cleanReqName}
             </button>
           {:else}
-            <span title={`点歌人：${item.requesterName}`}>{item.requesterName}</span>
+            {@const cleanReqName = stripSiteSuffix(item.requesterName) || item.requesterName}
+            <span title={`点歌人：${cleanReqName}`}>{cleanReqName}</span>
           {/if}
         </div>
       </div>
@@ -4022,7 +4142,14 @@ $effect(() => {
     <div class="flex-1 min-h-0 flex flex-col">
       <div class="px-4 pt-3 pb-1.5 shrink-0">
         <!-- 顶部行：左 w-20 正方形圆角大封面 + 右 三排文字（歌名、歌手/专辑、点歌人） -->
-        <div class="flex items-center gap-3 mb-2.5">
+        <div
+          class="flex items-center gap-3 mb-2.5"
+          oncontextmenu={(event) => currentPlay?.track && handleTrackRowContextMenu(event, currentPlay.track)}
+          onpointerdown={(event) => currentPlay?.track && handleTrackRowPointerDown(event, currentPlay.track)}
+          onpointermove={handleTrackRowPointerMove}
+          onpointerup={cancelTrackLongPress}
+          onpointercancel={cancelTrackLongPress}
+        >
           <div class="chat-music-player-cover relative shrink-0 w-20 h-20 rounded-xl overflow-hidden shadow-sm border border-black/5 dark:border-white/10 bg-(--primary)/10 flex items-center justify-center">
             <svg class="w-8 h-8 text-(--primary) opacity-40 absolute" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
               <path d="M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z" />
@@ -4073,19 +4200,20 @@ $effect(() => {
               {#if currentPlay}
                 {@const isSystemFallback =
                   currentPlay.isFallback || currentPlay.requesterKey === "system:fallback"}
+                {@const cleanRequesterName = stripSiteSuffix(currentPlay.requesterName) || currentPlay.requesterName}
                 {#if !isSystemFallback && currentPlay.requesterKey && onOpenUserProfile}
                   <button
                     type="button"
                     class="inline-flex items-center gap-1.5 min-w-0 max-w-[min(12rem,100%)] h-[22px] pl-[3px] pr-2 py-0 text-xs leading-none font-medium rounded-full bg-(--primary)/12 text-[var(--chat-accent-text)] hover:bg-(--primary)/20 border-none cursor-pointer transition-colors active:scale-95"
-                    onclick={() => openRequesterProfile(currentPlay.requesterKey, currentPlay.requesterName)}
-                    title={`查看点歌人 ${currentPlay.requesterName} 的个人资料`}
+                    onclick={() => openRequesterProfile(currentPlay.requesterKey, cleanRequesterName)}
+                    title={`查看点歌人 ${cleanRequesterName} 的个人资料`}
                   >
                     <ChatAvatar
                       src={currentRequesterAvatar}
-                      name={currentPlay.requesterName}
+                      name={cleanRequesterName}
                       size="2xs"
                     />
-                    <span class="truncate leading-[1.2]">{currentPlay.requesterName}</span>
+                    <span class="truncate leading-[1.2]">{cleanRequesterName}</span>
                   </button>
                 {:else if isSystemFallback}
                   {@const playlistId = currentPlay.track?.sourcePlaylistId || musicState?.fallbackPlaylistId}
@@ -4138,10 +4266,10 @@ $effect(() => {
                   <span class="inline-flex items-center gap-1.5 min-w-0 max-w-[min(12rem,100%)] h-[22px] pl-[3px] pr-2 py-0 text-xs leading-none font-medium rounded-full bg-(--primary)/12 text-[var(--chat-accent-text)]">
                     <ChatAvatar
                       src={currentRequesterAvatar}
-                      name={currentPlay.requesterName}
+                      name={cleanRequesterName}
                       size="2xs"
                     />
-                    <span class="truncate leading-[1.2]">{currentPlay.requesterName}</span>
+                    <span class="truncate leading-[1.2]">{cleanRequesterName}</span>
                   </span>
                 {/if}
               {:else}
@@ -4213,16 +4341,20 @@ $effect(() => {
           <!-- 左：分享（最左） + 收藏（其次），与右侧两键镜像对称 -->
           <div class="grid grid-cols-2 justify-items-center min-w-0">
             {#if onShareTrack}
-              <ChatTooltip text="分享到聊天室">
+              <ChatTooltip text={currentPlay && sharingIds.includes(currentPlay.track.id) ? "正在准备分享…" : "分享到茶室"}>
                 <button
                   type="button"
-                  disabled={!currentPlay}
+                  disabled={!currentPlay || sharingIds.includes(currentPlay.track.id)}
                   class="inline-flex h-8 w-8 items-center justify-center rounded-lg active:scale-95 transition-colors border-none bg-transparent cursor-pointer text-[var(--chat-meta-color)] hover:text-(--primary) disabled:opacity-40 disabled:cursor-not-allowed"
-                  aria-label="分享当前歌曲到聊天室"
+                  aria-label={currentPlay && sharingIds.includes(currentPlay.track.id) ? "正在准备分享" : "分享当前歌曲到茶室"}
+                  aria-busy={Boolean(currentPlay && sharingIds.includes(currentPlay.track.id))}
                   onclick={() => {
-                    if (currentPlay?.track) void onShareTrack(currentPlay.track);
+                    if (currentPlay?.track) void shareFromPanel(currentPlay.track);
                   }}
                 >
+                  {#if currentPlay && sharingIds.includes(currentPlay.track.id)}
+                    <span aria-hidden="true" class="h-4 w-4 rounded-full border-2 border-current border-r-transparent motion-safe:animate-spin"></span>
+                  {:else}
                   <svg class="w-4.5 h-4.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <circle cx="18" cy="5" r="3" />
                     <circle cx="6" cy="12" r="3" />
@@ -4230,6 +4362,7 @@ $effect(() => {
                     <line x1="8.59" y1="13.51" x2="15.42" y2="17.49" />
                     <line x1="15.41" y1="6.51" x2="8.59" y2="10.49" />
                   </svg>
+                  {/if}
                 </button>
               </ChatTooltip>
             {:else}
@@ -4243,7 +4376,7 @@ $effect(() => {
                   type="button"
                   disabled={Boolean(currentUser && !currentPlay)}
                   aria-busy={isFavToggling}
-                  class="chat-current-favorite inline-flex h-8 w-8 items-center justify-center rounded-lg active:scale-95 transition-colors border-none bg-transparent cursor-pointer disabled:cursor-not-allowed {isCurrentFavorited ? 'text-amber-400' : 'text-[var(--chat-meta-color)] hover:text-amber-400'}"
+                  class="chat-current-favorite inline-flex h-8 w-8 items-center justify-center rounded-lg active:scale-95 transition-colors border-none bg-transparent cursor-pointer disabled:cursor-not-allowed {isCurrentFavorited ? 'text-amber-400 hover:text-amber-500' : 'text-[var(--chat-meta-color)] hover:text-amber-400'}"
                   data-favorited={isCurrentFavorited}
                   aria-label={isCurrentFavorited ? "取消收藏当前歌曲" : "收藏当前歌曲"}
                   onclick={toggleFavoriteCurrentTrack}
@@ -4838,7 +4971,7 @@ $effect(() => {
             <div class="text-center py-6 px-3 rounded-xl border border-dashed border-[var(--chat-divider-color)] space-y-2">
               <p class="text-[14px] xl:text-[12px] font-medium text-[var(--deep-text)] m-0">
                 {submittedSearchQuery
-                  ? `【${currentProviderOption.label}】暂未找到与「${submittedSearchQuery}」相关的歌曲`
+                  ? `【${currentProviderOption.label}】已完成搜索，未返回与「${submittedSearchQuery}」相关的歌曲`
                   : "暂无可用曲目"}
               </p>
               <p class="text-[13px] xl:text-[12px] text-[var(--chat-meta-color)] m-0">
@@ -5086,7 +5219,7 @@ $effect(() => {
           <a
             href="https://playlistout.lengxiqwq.com"
             target="_blank"
-            rel="noopener noreferrer"
+            rel="noopener"
             class="text-[12px] xl:text-[11px] text-[var(--chat-meta-color)] hover:text-(--primary) no-underline transition-colors"
           >
             Powered by Playlist Out
@@ -5191,9 +5324,155 @@ $effect(() => {
 
     {#if selectedPlaylist}
       {@const safeSourceUrl = resolveSafeExternalUrl(selectedPlaylist.sourceUrl)}
+      {@const hasPlaylistMoreMenuActions = canManagePlaylist(selectedPlaylist)}
+      {#snippet playlistActionButtons()}
+        {#if selectedPlaylist}
+          <div class="flex items-center gap-1.5 shrink-0">
+            <div class="chat-playlist-action-wrap">
+              <button
+                type="button"
+                disabled={selectedPlaylist.tracks.length === 0 || isRandomizing}
+                class="chat-playlist-icon-btn {isRandomizing ? 'opacity-75 cursor-wait!' : ''}"
+                aria-label={isRandomizing ? "正在随机点歌..." : "随机点一首"}
+                onclick={() => selectedPlaylist && handleRandomPlayFromPlaylist(selectedPlaylist)}
+              >
+                {#if isRandomizing}
+                  <svg class="w-3.5 h-3.5 shrink-0 animate-spin" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                    <circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="2.5" opacity="0.25" />
+                    <path d="M21 12a9 9 0 0 0-9-9" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" />
+                  </svg>
+                {:else}
+                  <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polyline points="16 3 21 3 21 8" />
+                    <line x1="4" y1="20" x2="21" y2="3" />
+                    <polyline points="21 16 21 21 16 21" />
+                    <line x1="15" y1="15" x2="21" y2="21" />
+                    <line x1="4" y1="4" x2="9" y2="9" />
+                  </svg>
+                {/if}
+              </button>
+              <span data-chat-floating use:positionChatFloating={{ hover: "tooltip", gap: 7 }} class="chat-playlist-tooltip" role="tooltip">
+                {isRandomizing ? "正在随机点歌..." : "随机点一首"}
+              </span>
+            </div>
+
+            {#if hasPlaylistMoreMenuActions}
+              <div class="chat-playlist-action-wrap relative" data-playlist-more-wrap>
+                <button
+                  type="button"
+                  class="chat-playlist-icon-btn {showPlaylistMoreMenu ? 'is-active' : ''}"
+                  aria-label="更多歌单操作"
+                  aria-haspopup="menu"
+                  aria-expanded={showPlaylistMoreMenu}
+                  onclick={() => (showPlaylistMoreMenu = !showPlaylistMoreMenu)}
+                >
+                  <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                    <circle cx="5" cy="12" r="1.75" />
+                    <circle cx="12" cy="12" r="1.75" />
+                    <circle cx="19" cy="12" r="1.75" />
+                  </svg>
+                </button>
+                {#if !showPlaylistMoreMenu}
+                  <span data-chat-floating use:positionChatFloating={{ hover: "tooltip", gap: 7 }} class="chat-playlist-tooltip" role="tooltip">
+                    更多操作
+                  </span>
+                {/if}
+
+                {#if showPlaylistMoreMenu}
+                  <div
+                    data-chat-floating
+                    use:positionChatFloating={{
+                      placement: "bottom-end",
+                      gap: 6,
+                      onReferenceHidden: () => (showPlaylistMoreMenu = false),
+                    }}
+                    class="chat-more-actions-popover z-40!"
+                    role="menu"
+                    aria-label="歌单操作"
+                  >
+                    {#if !selectedPlaylist.isSystemProtected && canManagePlaylist(selectedPlaylist) && currentUser?.isAdmin}
+                      <button
+                        type="button"
+                        role="menuitem"
+                        disabled={isUpdatingFlagsId === selectedPlaylist.id}
+                        class="chat-more-action-item {selectedPlaylist.isFeatured ? 'text-(--primary)' : ''}"
+                        onclick={() => {
+                          if (!selectedPlaylist) return;
+                          showPlaylistMoreMenu = false;
+                          void handleTogglePlaylistFlag(selectedPlaylist, "isFeatured");
+                        }}
+                      >
+                        <svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill={selectedPlaylist.isFeatured ? "currentColor" : "none"} stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <polygon points="12 1.9 14.35 9.15 21.95 9.15 15.8 13.62 18.15 20.87 12 16.39 5.85 20.87 8.2 13.62 2.05 9.15 9.65 9.15" />
+                        </svg>
+                        <span>{selectedPlaylist.isFeatured ? "取消房间精选" : "设为房间精选"}</span>
+                      </button>
+                    {/if}
+
+                    {#if canManagePlaylist(selectedPlaylist)}
+                      <button
+                        type="button"
+                        role="menuitem"
+                        disabled={isRefreshingPlaylistId === selectedPlaylist.id}
+                        class="chat-more-action-item"
+                        onclick={() => {
+                          if (!selectedPlaylist) return;
+                          showPlaylistMoreMenu = false;
+                          void handleRefreshPlaylist(selectedPlaylist);
+                        }}
+                      >
+                        <svg class="w-3.5 h-3.5 shrink-0 {isRefreshingPlaylistId === selectedPlaylist.id ? 'animate-spin' : ''}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <polyline points="23 4 23 10 17 10" />
+                          <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" />
+                        </svg>
+                        <span>{isRefreshingPlaylistId === selectedPlaylist.id ? "正在同步..." : "刷新同步"}</span>
+                      </button>
+                    {/if}
+
+                    {#if !selectedPlaylist.isSystemProtected && canManagePlaylist(selectedPlaylist) && isOwnPlaylist(selectedPlaylist)}
+                      <button
+                        type="button"
+                        role="menuitem"
+                        disabled={isDeletingPlaylistId === selectedPlaylist.id}
+                        class="chat-more-action-item text-red-500"
+                        onclick={() => {
+                          if (!selectedPlaylist) return;
+                          const confirmed = confirmDeletePlaylistId === selectedPlaylist.id;
+                          if (confirmed) showPlaylistMoreMenu = false;
+                          void handleDeletePlaylist(selectedPlaylist);
+                        }}
+                      >
+                        {#if confirmDeletePlaylistId === selectedPlaylist.id}
+                          <svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <polyline points="20 6 9 17 4 12" />
+                          </svg>
+                        {:else}
+                          <svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <polyline points="3 6 5 6 21 6" />
+                            <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+                          </svg>
+                        {/if}
+                        <span>
+                          {#if isDeletingPlaylistId === selectedPlaylist.id}
+                            正在删除...
+                          {:else if confirmDeletePlaylistId === selectedPlaylist.id}
+                            再次点击确认删除
+                          {:else}
+                            删除歌单
+                          {/if}
+                        </span>
+                      </button>
+                    {/if}
+                  </div>
+                {/if}
+              </div>
+            {/if}
+          </div>
+        {/if}
+      {/snippet}
       {#snippet playlistMetaHeader()}
         {#if selectedPlaylist}
-          <!-- 第 2 行：封面图 + 歌单信息 (如果是共享歌单，操作按钮放在同一行右侧) -->
+          <!-- 第 2 行：封面图 + 歌单信息（仅 1~2 个操作按钮时放在同一行右侧） -->
           <div class="flex items-center justify-between gap-2.5">
             <div class="flex items-center gap-2.5 min-w-0 flex-1">
               <div class="chat-music-thumb w-10 h-10 rounded-lg overflow-hidden shrink-0 bg-(--primary)/12 flex items-center justify-center">
@@ -5224,17 +5503,36 @@ $effect(() => {
                     </span>
                   {/if}
                 </div>
-                <div class="text-[12px] xl:text-[11px] text-[var(--chat-meta-color)] truncate mt-0.5 flex items-center gap-1">
+                <div class="text-[12px] xl:text-[11px] text-[var(--chat-meta-color)] mt-0.5 flex items-center gap-1 min-w-0">
                   {#if selectedPlaylist.id === "pl_collective_favorites"}
-                    <span>由大家共同收藏 · {selectedPlaylist.tracks.length || selectedPlaylist.trackCount || 0} 首</span>
+                    <span class="truncate">由大家共同收藏 · {selectedPlaylist.tracks.length || selectedPlaylist.trackCount || 0} 首</span>
                   {:else}
-                    <span>{formatPlatformLabel(selectedPlaylist.platform)} · {selectedPlaylist.tracks.length || selectedPlaylist.trackCount || 0} 首</span>
+                    {#if safeSourceUrl && !selectedPlaylist.isSystemProtected}
+                      <ChatTooltip
+                        text={`前往${formatPlatformLabel(selectedPlaylist.platform)}原歌单`}
+                        align="left"
+                        class="inline-flex shrink-0"
+                      >
+                        <a
+                          href={safeSourceUrl}
+                          target="_blank"
+                          rel="noopener"
+                          class="inline-flex items-center px-1 py-0.5 -ml-1 rounded-md bg-transparent hover:bg-[var(--btn-plain-bg-hover)] hover:text-[var(--primary)] text-inherit cursor-pointer transition-colors no-underline"
+                          aria-label={`前往${formatPlatformLabel(selectedPlaylist.platform)}原歌单`}
+                        >
+                          <span>{formatPlatformLabel(selectedPlaylist.platform)}</span>
+                        </a>
+                      </ChatTooltip>
+                    {:else}
+                      <span class="shrink-0">{formatPlatformLabel(selectedPlaylist.platform)}</span>
+                    {/if}
+                    <span class="shrink-0">· {selectedPlaylist.tracks.length || selectedPlaylist.trackCount || 0} 首</span>
                     {#if selectedPlaylist.ownerName}
-                      <span>·</span>
+                      <span class="shrink-0">·</span>
                       {#if onOpenUserProfile && selectedPlaylist.ownerKey}
                         <button
                           type="button"
-                          class="inline-flex items-center gap-1 min-w-0 bg-transparent border-none p-0 text-[12px] xl:text-[11px] text-[var(--chat-accent-text)] hover:underline cursor-pointer"
+                          class="inline-flex items-center gap-1 min-w-0 px-1 py-0.5 rounded-md border-none bg-transparent hover:bg-[var(--btn-plain-bg-hover)] hover:text-[var(--primary)] text-[12px] xl:text-[11px] text-[var(--chat-accent-text)] cursor-pointer transition-colors no-underline"
                           onclick={() =>
                             selectedPlaylist &&
                             openRequesterProfile(
@@ -5263,220 +5561,15 @@ $effect(() => {
                       {/if}
                     {/if}
                     {#if selectedPlaylist.retrievalMode === "preview"}
-                      <span>· 仅预览</span>
+                      <span class="shrink-0">· 仅预览</span>
                     {/if}
                   {/if}
                 </div>
               </div>
             </div>
 
-            {#if selectedPlaylist.id === "pl_collective_favorites"}
-              <!-- 共享歌单：仅有的两个操作按钮靠右排在同一行 -->
-              <div class="flex items-center gap-1.5 shrink-0">
-                <div class="chat-playlist-action-wrap">
-                  <button
-                    type="button"
-                    disabled={selectedPlaylist.tracks.length === 0 || isRandomizing}
-                    class="chat-playlist-icon-btn {isRandomizing ? 'opacity-75 cursor-wait!' : ''}"
-                    aria-label={isRandomizing ? "正在随机点歌..." : "随机点一首"}
-                    onclick={() => selectedPlaylist && handleRandomPlayFromPlaylist(selectedPlaylist)}
-                  >
-                    {#if isRandomizing}
-                      <svg class="w-3.5 h-3.5 shrink-0 animate-spin" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                        <circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="2.5" opacity="0.25" />
-                        <path d="M21 12a9 9 0 0 0-9-9" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" />
-                      </svg>
-                    {:else}
-                      <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                        <polyline points="16 3 21 3 21 8" />
-                        <line x1="4" y1="20" x2="21" y2="3" />
-                        <polyline points="21 16 21 21 16 21" />
-                        <line x1="15" y1="15" x2="21" y2="21" />
-                        <line x1="4" y1="4" x2="9" y2="9" />
-                      </svg>
-                    {/if}
-                  </button>
-                  <span data-chat-floating use:positionChatFloating={{ placement: "top-end", hover: "tooltip", gap: 7 }} class="chat-playlist-tooltip" role="tooltip">
-                    {isRandomizing ? "正在随机点歌..." : "随机点一首"}
-                  </span>
-                </div>
-
-                <div class="chat-playlist-action-wrap">
-                  <button
-                    type="button"
-                    disabled={isLoadingPlaylistDetail}
-                    class="chat-playlist-icon-btn"
-                    aria-label="刷新歌单曲目"
-                    onclick={() => selectedPlaylist && openPlaylistDetail(selectedPlaylist.id, true, undefined, collectiveFilterUserKey)}
-                  >
-                    <svg class="w-3.5 h-3.5 {isLoadingPlaylistDetail ? 'animate-spin' : ''}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                      <polyline points="23 4 23 10 17 10" />
-                      <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" />
-                    </svg>
-                  </button>
-                  <span data-chat-floating use:positionChatFloating={{ placement: "top-end", hover: "tooltip", gap: 7 }} class="chat-playlist-tooltip" role="tooltip">
-                    {isLoadingPlaylistDetail ? "正在刷新..." : "刷新歌单曲目"}
-                  </span>
-                </div>
-              </div>
-            {/if}
+            {@render playlistActionButtons()}
           </div>
-
-          <!-- 第 3 行：纯图标工具栏（普通歌单） -->
-          {#if selectedPlaylist.id !== "pl_collective_favorites"}
-            <div class="flex items-center justify-start">
-              <div class="flex items-center gap-1.5 shrink-0">
-                <div class="chat-playlist-action-wrap">
-                  <button
-                    type="button"
-                    disabled={selectedPlaylist.tracks.length === 0 || isRandomizing}
-                    class="chat-playlist-icon-btn {isRandomizing ? 'opacity-75 cursor-wait!' : ''}"
-                    aria-label={isRandomizing ? "正在随机点歌..." : "随机点一首"}
-                    onclick={() => selectedPlaylist && handleRandomPlayFromPlaylist(selectedPlaylist)}
-                  >
-                    {#if isRandomizing}
-                      <svg class="w-3.5 h-3.5 shrink-0 animate-spin" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                        <circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="2.5" opacity="0.25" />
-                        <path d="M21 12a9 9 0 0 0-9-9" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" />
-                      </svg>
-                    {:else}
-                      <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                        <polyline points="16 3 21 3 21 8" />
-                        <line x1="4" y1="20" x2="21" y2="3" />
-                        <polyline points="21 16 21 21 16 21" />
-                        <line x1="15" y1="15" x2="21" y2="21" />
-                        <line x1="4" y1="4" x2="9" y2="9" />
-                      </svg>
-                    {/if}
-                  </button>
-                  <span data-chat-floating use:positionChatFloating={{ placement: "top-start", hover: "tooltip", gap: 7 }} class="chat-playlist-tooltip" role="tooltip">
-                    {isRandomizing ? "正在随机点歌..." : "随机点一首"}
-                  </span>
-                </div>
-
-                {#if safeSourceUrl && !selectedPlaylist.isSystemProtected}
-                  <div class="chat-playlist-action-wrap">
-                    <a
-                      href={safeSourceUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      class="chat-playlist-icon-btn no-underline"
-                      aria-label={`前往${formatPlatformLabel(selectedPlaylist.platform)}原歌单`}
-                    >
-                      <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                        <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
-                        <polyline points="15 3 21 3 21 9" />
-                        <line x1="10" y1="14" x2="21" y2="3" />
-                      </svg>
-                    </a>
-                    <span data-chat-floating use:positionChatFloating={{ placement: canManagePlaylist(selectedPlaylist) ? "top" : "top-end", hover: "tooltip", gap: 7 }} class="chat-playlist-tooltip" role="tooltip">
-                      前往{formatPlatformLabel(selectedPlaylist.platform)}原歌单
-                    </span>
-                  </div>
-                {/if}
-
-                {#if selectedPlaylist.isSystemProtected}
-                  <div class="chat-playlist-action-wrap">
-                    <button
-                      type="button"
-                      disabled={isLoadingPlaylistDetail}
-                      class="chat-playlist-icon-btn"
-                      aria-label="刷新歌单曲目"
-                      onclick={() => selectedPlaylist && openPlaylistDetail(selectedPlaylist.id, true, undefined, collectiveFilterUserKey)}
-                    >
-                      <svg class="w-3.5 h-3.5 {isLoadingPlaylistDetail ? 'animate-spin' : ''}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                        <polyline points="23 4 23 10 17 10" />
-                        <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" />
-                      </svg>
-                    </button>
-                    <span data-chat-floating use:positionChatFloating={{ hover: "tooltip", gap: 7 }} class="chat-playlist-tooltip" role="tooltip">
-                      {isLoadingPlaylistDetail ? "正在刷新..." : "刷新歌单曲目"}
-                    </span>
-                  </div>
-                {:else if canManagePlaylist(selectedPlaylist)}
-                  <div class="chat-playlist-action-wrap">
-                    <button
-                      type="button"
-                      disabled={isRefreshingPlaylistId === selectedPlaylist.id}
-                      class="chat-playlist-icon-btn"
-                      aria-label={selectedPlaylist.updatedAt ? `刷新同步歌单（上次同步于 ${formatPlaylistDate(selectedPlaylist.updatedAt)}）` : "刷新同步歌单"}
-                      onclick={() => selectedPlaylist && handleRefreshPlaylist(selectedPlaylist)}
-                    >
-                      <svg class="w-3.5 h-3.5 {isRefreshingPlaylistId === selectedPlaylist.id ? 'animate-spin' : ''}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                        <polyline points="23 4 23 10 17 10" />
-                        <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" />
-                      </svg>
-                    </button>
-                    <span data-chat-floating use:positionChatFloating={{ placement: currentUser?.isAdmin ? "top" : "top-end", hover: "tooltip", gap: 7 }} class="chat-playlist-tooltip" role="tooltip">
-                      {#if isRefreshingPlaylistId === selectedPlaylist.id}
-                        正在同步...
-                      {:else if selectedPlaylist.updatedAt}
-                        上次同步于 {formatPlaylistDate(selectedPlaylist.updatedAt)}
-                      {:else}
-                        刷新同步歌单
-                      {/if}
-                    </span>
-                  </div>
-
-                  {#if currentUser?.isAdmin}
-                    <div class="chat-playlist-action-wrap">
-                      <button
-                        type="button"
-                        disabled={isUpdatingFlagsId === selectedPlaylist.id}
-                        class="chat-playlist-icon-btn {selectedPlaylist.isFeatured ? 'is-active' : ''}"
-                        aria-label={selectedPlaylist.isFeatured ? "取消房间精选" : "设为房间精选"}
-                        onclick={() => selectedPlaylist && handleTogglePlaylistFlag(selectedPlaylist, "isFeatured")}
-                      >
-                        <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill={selectedPlaylist.isFeatured ? "currentColor" : "none"} stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                          <polygon points="12 1.9 14.35 9.15 21.95 9.15 15.8 13.62 18.15 20.87 12 16.39 5.85 20.87 8.2 13.62 2.05 9.15 9.65 9.15" />
-                        </svg>
-                      </button>
-                      <span data-chat-floating use:positionChatFloating={{ hover: "tooltip", gap: 7 }} class="chat-playlist-tooltip" role="tooltip">
-                        {selectedPlaylist.isFeatured ? "取消房间精选" : "设为房间精选"}
-                      </span>
-                    </div>
-                  {/if}
-
-                  {#if isOwnPlaylist(selectedPlaylist) && !selectedPlaylist.isSystemProtected}
-                    <div class="chat-playlist-action-wrap">
-                      <button
-                        type="button"
-                        disabled={isDeletingPlaylistId === selectedPlaylist.id}
-                        class="chat-playlist-icon-btn {confirmDeletePlaylistId === selectedPlaylist.id ? 'is-danger-confirm' : 'is-danger'}"
-                        aria-label={confirmDeletePlaylistId === selectedPlaylist.id ? "再次点击确认删除" : "删除歌单"}
-                        onclick={() => selectedPlaylist && handleDeletePlaylist(selectedPlaylist)}
-                      >
-                        {#if confirmDeletePlaylistId === selectedPlaylist.id}
-                          <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                            <polyline points="20 6 9 17 4 12" />
-                          </svg>
-                        {:else}
-                          <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                            <polyline points="3 6 5 6 21 6" />
-                            <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
-                          </svg>
-                        {/if}
-                      </button>
-                      <span
-                        data-chat-floating
-                        use:positionChatFloating={{ placement: "top-end", hover: "tooltip", forceOpen: confirmDeletePlaylistId === selectedPlaylist.id, gap: 7 }}
-                        class="chat-playlist-tooltip"
-                        role="tooltip"
-                      >
-                        {#if isDeletingPlaylistId === selectedPlaylist.id}
-                          正在删除...
-                        {:else if confirmDeletePlaylistId === selectedPlaylist.id}
-                          再次点击确认删除
-                        {:else}
-                          删除歌单
-                        {/if}
-                      </span>
-                    </div>
-                  {/if}
-                {/if}
-              </div>
-            </div>
-          {/if}
 
           <!-- 第 4 行：茶室星愿成员筛选条 -->
           {#if selectedPlaylist.id === "pl_collective_favorites"}
@@ -5705,69 +5798,37 @@ $effect(() => {
           <div class="text-[13px] xl:text-[12px] text-red-500 px-1">{playlistsError}</div>
         {/if}
 
-        <!-- 段落 1：房间精选（可折叠） -->
+        <!-- 段落 1：房间精选 -->
         <section class="space-y-1.5">
-          <button
-            type="button"
-            class="w-full flex items-center justify-between gap-2 bg-transparent border-none p-0 cursor-pointer text-left"
-            aria-expanded={!featuredCollapsed}
-            onclick={() => (featuredCollapsed = !featuredCollapsed)}
-          >
-            <span class="flex items-center gap-1.5 min-w-0">
-              <span class="text-[13px] xl:text-[12px] font-bold text-[var(--deep-text)]">精选歌单</span>
-              {#if featuredPlaylists.length > 0}
-                <span class="text-[12px] xl:text-[11px] font-semibold text-[var(--chat-meta-color)] tabular-nums">{featuredPlaylists.length}</span>
-              {/if}
-            </span>
-            <svg
-              class="w-3.5 h-3.5 shrink-0 text-[var(--chat-meta-color)] transition-transform {featuredCollapsed ? '-rotate-90' : ''}"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2.2"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              aria-hidden="true"
-            >
-              <polyline points="6 9 12 15 18 9" />
-            </svg>
-          </button>
-          {#if !featuredCollapsed}
-            {#if isLoadingPlaylists && featuredPlaylists.length === 0}
-              <div class="text-center py-4 text-[13px] xl:text-[12px] text-[var(--chat-meta-color)]">加载中...</div>
-            {:else if featuredPlaylists.length === 0}
-              <div class="rounded-xl border border-dashed border-[var(--chat-divider-color)] bg-[var(--card-bg)]/30 p-3 text-[13px] xl:text-[12px] text-[var(--chat-meta-color)] text-center">
-                这个房间还没有精选歌单
-              </div>
-            {:else}
-              <div class="space-y-1.5">
-                {#each featuredPlaylists as pl (pl.id)}
-                  {@render playlistSummaryCard(pl, Boolean(pl.ownerName))}
-                {/each}
-              </div>
+          <div class="flex items-center gap-1.5 min-w-0">
+            <span class="text-[13px] xl:text-[12px] font-bold text-[var(--deep-text)]">精选歌单</span>
+            {#if featuredPlaylists.length > 0}
+              <span class="text-[12px] xl:text-[11px] font-semibold text-[var(--chat-meta-color)] tabular-nums">{featuredPlaylists.length}</span>
             {/if}
+          </div>
+          {#if isLoadingPlaylists && featuredPlaylists.length === 0}
+            <div class="text-center py-4 text-[13px] xl:text-[12px] text-[var(--chat-meta-color)]">加载中...</div>
+          {:else if featuredPlaylists.length === 0}
+            <div class="rounded-xl border border-dashed border-[var(--chat-divider-color)] bg-[var(--card-bg)]/30 p-3 text-[13px] xl:text-[12px] text-[var(--chat-meta-color)] text-center">
+              这个房间还没有精选歌单
+            </div>
+          {:else}
+            <div class="space-y-1.5">
+              {#each featuredPlaylists as pl (pl.id)}
+                {@render playlistSummaryCard(pl, Boolean(pl.ownerName))}
+              {/each}
+            </div>
           {/if}
         </section>
 
         <!-- 段落 2：我的歌单（导入入口常驻在列表上方） -->
         <section class="space-y-1.5">
-          <button
-            type="button"
-            class="w-full flex items-center justify-between gap-2 bg-transparent border-none p-0 cursor-pointer text-left"
-            aria-expanded={!myCollapsed}
-            onclick={() => (myCollapsed = !myCollapsed)}
-          >
-            <span class="flex items-center gap-1.5 min-w-0">
-              <span class="text-[13px] xl:text-[12px] font-bold text-[var(--deep-text)]">我的歌单</span>
-              {#if personalPlaylistAuth && myPlaylists.length > 0}
-                <span class="text-[12px] xl:text-[11px] font-semibold text-[var(--chat-meta-color)] tabular-nums">{myPlaylists.length}</span>
-              {/if}
-            </span>
-            <svg class="w-3.5 h-3.5 shrink-0 text-[var(--chat-meta-color)] transition-transform {myCollapsed ? '-rotate-90' : ''}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <polyline points="6 9 12 15 18 9" />
-            </svg>
-          </button>
-          {#if !myCollapsed}
+          <div class="flex items-center gap-1.5 min-w-0">
+            <span class="text-[13px] xl:text-[12px] font-bold text-[var(--deep-text)]">我的歌单</span>
+            {#if personalPlaylistAuth && myPlaylists.length > 0}
+              <span class="text-[12px] xl:text-[11px] font-semibold text-[var(--chat-meta-color)] tabular-nums">{myPlaylists.length}</span>
+            {/if}
+          </div>
           {#if !personalPlaylistAuth}
             <p class="text-[13px] xl:text-[12px] text-[var(--chat-meta-color)] m-0 px-2 py-1">
               {currentUser ? "正在确认聊天室身份…" : "旁观模式可浏览公开歌单。加入聊天室后可导入自己的歌单。"}
@@ -5786,28 +5847,16 @@ $effect(() => {
               </div>
             {/if}
           {/if}
-          {/if}
         </section>
 
         <!-- 段落 3：成员歌单（按成员分组，扁平列表） -->
         <section class="space-y-2">
-          <button
-            type="button"
-            class="w-full flex items-center justify-between gap-2 bg-transparent border-none p-0 cursor-pointer text-left"
-            aria-expanded={!membersCollapsed}
-            onclick={() => (membersCollapsed = !membersCollapsed)}
-          >
-            <span class="flex items-center gap-1.5 min-w-0">
-              <span class="text-[13px] xl:text-[12px] font-bold text-[var(--deep-text)]">成员歌单</span>
-              {#if membersPlaylists.length > 0}
-                <span class="text-[12px] xl:text-[11px] font-semibold text-[var(--chat-meta-color)] tabular-nums">{membersPlaylists.length}</span>
-              {/if}
-            </span>
-            <svg class="w-3.5 h-3.5 shrink-0 text-[var(--chat-meta-color)] transition-transform {membersCollapsed ? '-rotate-90' : ''}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <polyline points="6 9 12 15 18 9" />
-            </svg>
-          </button>
-          {#if !membersCollapsed}
+          <div class="flex items-center gap-1.5 min-w-0">
+            <span class="text-[13px] xl:text-[12px] font-bold text-[var(--deep-text)]">成员歌单</span>
+            {#if membersPlaylists.length > 0}
+              <span class="text-[12px] xl:text-[11px] font-semibold text-[var(--chat-meta-color)] tabular-nums">{membersPlaylists.length}</span>
+            {/if}
+          </div>
           {#if isLoadingPlaylists && membersPlaylists.length === 0}
             <div class="text-center py-4 text-[13px] xl:text-[12px] text-[var(--chat-meta-color)]">加载中...</div>
           {:else if memberPlaylistGroups.length === 0}
@@ -5838,7 +5887,6 @@ $effect(() => {
                 </div>
               {/each}
             </div>
-          {/if}
           {/if}
         </section>
       </div>
@@ -6113,7 +6161,7 @@ $effect(() => {
             {:else if currentPlay}
               <div class="space-y-0.5">
                 <p class="m-0 truncate text-[13px] font-semibold text-[var(--deep-text)]" title={`${currentPlay.track.title} · ${currentPlay.track.artist}`}>{currentPlay.track.title} · {currentPlay.track.artist}</p>
-                <p class="m-0 truncate text-xs text-[var(--chat-meta-color)]">点播人：{currentPlay.requesterName}</p>
+                <p class="m-0 truncate text-xs text-[var(--chat-meta-color)]">点播人：{stripSiteSuffix(currentPlay.requesterName) || currentPlay.requesterName}</p>
               </div>
               <p class="m-0 text-[11px] leading-relaxed text-[var(--chat-meta-color)]">当前播放房友点播，待播队列播完后将自动切回轮播。</p>
             {:else}
@@ -6261,7 +6309,7 @@ $effect(() => {
                   {#if rotationChoicesVirtual.topSpacerPx > 0}
                     <div style="height: {rotationChoicesVirtual.topSpacerPx}px; flex-shrink: 0;" aria-hidden="true"></div>
                   {/if}
-                  <div class="chat-rotation-rows space-y-1.5 sm:space-y-2" style="contain: layout style;">
+                  <div bind:this={rotationRowsEl} class="chat-rotation-rows space-y-1.5 sm:space-y-2" style="contain: layout style;">
                     {#each rotationChoicesVirtual.items as playlist (playlist.id)}
                       {@const isSelected = rotationPlaylistIds.includes(playlist.id)}
                       <label class="chat-rotation-row group flex items-center gap-2.5 sm:gap-3 p-2 sm:p-2.5 rounded-xl border cursor-pointer transition-all duration-150 {isSelected ? 'border-(--primary) bg-(--primary)/10 shadow-xs' : 'border-[var(--chat-divider-color)] hover:border-(--primary)/30 hover:bg-(--btn-plain-bg-hover)'}">
@@ -6422,13 +6470,15 @@ $effect(() => {
     {@const ctxIsFav = isTrackFavorited(ctxTrack)}
     {@const ctxIsQueued = isTrackQueued(ctxTrack)}
     {@const ctxIsCurrent = isTrackCurrent(ctxTrack)}
-    <div
-      data-track-context-menu
-      role="menu"
-      aria-label={`歌曲操作：${ctxTrack.title}`}
-      class="fixed z-[1200] w-48 rounded-xl border border-[var(--skin-line)]/80 bg-[var(--skin-surface,#ffffff)]/95 backdrop-blur-md shadow-xl p-1.5 text-[13px] text-[var(--deep-text)] select-none"
-      style="left: {trackContextMenu.x}px; top: {trackContextMenu.y}px;"
-    >
+    {#key `${trackContextMenu.rawX}-${trackContextMenu.rawY}-${ctxTrack.id}`}
+      <div
+        use:placeTrackContextMenu
+        data-track-context-menu
+        role="menu"
+        aria-label={`歌曲操作：${ctxTrack.title}`}
+        class="pointer-events-auto fixed z-[1200] w-48 rounded-xl border border-[var(--skin-line)]/80 bg-[var(--skin-surface,#ffffff)]/95 backdrop-blur-md shadow-xl p-1.5 text-[13px] text-[var(--deep-text)] select-none"
+        style="left: {trackContextMenu.x}px; top: {trackContextMenu.y}px;"
+      >
       <div class="px-2.5 py-1.5 mb-1 border-b border-[var(--chat-divider-color)] min-w-0">
         <div class="font-bold text-xs truncate">{ctxTrack.title}</div>
         <div class="text-[11px] text-[var(--chat-meta-color)] truncate">{ctxTrack.artist || "未知歌手"}</div>
@@ -6439,11 +6489,8 @@ $effect(() => {
           type="button"
           role="menuitem"
           class="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left border-none bg-transparent text-inherit hover:bg-(--primary)/12 hover:text-(--primary) cursor-pointer transition-colors"
-          onclick={() => {
-            const target = ctxTrack;
-            closeTrackContextMenu();
-            void onShareTrack(target);
-          }}
+          disabled={sharingIds.includes(ctxTrack.id)}
+          onclick={() => void shareFromPanel(ctxTrack, true)}
         >
           <svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <circle cx="18" cy="5" r="3" />
@@ -6452,11 +6499,11 @@ $effect(() => {
             <line x1="8.59" y1="13.51" x2="15.42" y2="17.49" />
             <line x1="15.41" y1="6.51" x2="8.59" y2="10.49" />
           </svg>
-          <span>分享到聊天室</span>
+          <span>{sharingIds.includes(ctxTrack.id) ? "正在准备分享…" : "分享到聊天室"}</span>
         </button>
       {/if}
 
-      {#if !ctxIsCurrent}
+      {#if !ctxIsCurrent && !(ctxIsQueued && !canToggleCatalogTrack(ctxTrack))}
         <button
           type="button"
           role="menuitem"
@@ -6515,6 +6562,7 @@ $effect(() => {
         <span>复制歌名与歌手</span>
       </button>
     </div>
+    {/key}
   {/if}
 
 </aside>

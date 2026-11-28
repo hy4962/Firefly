@@ -38,7 +38,10 @@ async function unusedStickerPacks(): Promise<string[]> {
 	} catch {
 		return [];
 	}
-	const configured = source.match(/const stickerPackUrls = \[([^\]]*)\]/)?.[1] || "";
+	const configured = source.match(/const stickerPackUrls = \[([^\]]*)\]/)?.[1];
+	// A dynamic config expression cannot be evaluated safely at prune time. Keep all
+	// packs in that case instead of turning every sticker URL into a runtime 404.
+	if (configured === undefined) return [];
 	const enabled = new Set(
 		[...configured.matchAll(/"([^"]+)"/g)].map((m) => m[1].replace(/^\/+/, "")),
 	);

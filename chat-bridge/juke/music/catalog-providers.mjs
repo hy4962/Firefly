@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, promises as fsPromises } from 'node:fs';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
+import { openCompletedTrack } from './stream-cache.mjs';
 import { HEADERS, isAllowedStreamTarget, probeAudio } from './audio-source.mjs';
 import { isMusicSourceId, normalizeMusicTrack } from './music-input.mjs';
 
@@ -18,7 +19,10 @@ async function getJson(base, params, referer) {
     redirect: 'error',
     signal: AbortSignal.timeout(3000)
   });
-  if (!response.ok) throw new Error('catalog HTTP ' + response.status);
+  if (!response.ok) {
+    await response.body?.cancel();
+    throw Object.assign(new Error('catalog HTTP ' + response.status), { isRiskControl: response.status === 429 });
+  }
   return response.json();
 }
 
@@ -39,7 +43,8 @@ async function checkStream(rawUrl, channel) {
     const mimeType = await probeAudio(url.href, { requireRange: true, minTotalBytes: minBytes });
     return { url: url.href, mimeType, providerChannel: channel };
   } catch (err) {
-    return null;
+    if (/too short|invalid audio header|HTTP (404|410)/.test(err.message)) return null;
+    throw err;
   }
 }
 
@@ -62,7 +67,10 @@ export class NeteaseMusicProvider {
     const data = await getJson('https://music.163.com/api/cloudsearch/pc', {
       s: keyword, type: '1', limit, offset: (page - 1) * limit
     }, 'https://music.163.com/');
-    if (data.code !== 200) throw new Error('netease search returned an error');
+    if (data.code !== 200 || (!Array.isArray(data.result?.songs) && data.result?.songCount !== 0)) {
+      throw Object.assign(new Error('网易云搜索接口返回异常（' + (data.code ?? '未知状态') + '）'),
+        { isRiskControl: data.code === 429 });
+    }
     const songs = Array.isArray(data.result?.songs) ? data.result.songs : [];
     const tracks = songs.map(song => {
       const artistNames = (song.ar || []).map(artist => artist.name).filter(Boolean);
@@ -78,23 +86,37 @@ export class NeteaseMusicProvider {
 
   async resolveStream(sourceId) {
     if (!isMusicSourceId(this.id, sourceId)) return null;
-    const endpoint = 'https://api.injahow.cn/meting/?type=url&id=' + encodeURIComponent(sourceId);
+    let standardError;
     try {
-      const response = await fetch(endpoint, {
-        redirect: 'manual',
-        headers: { Referer: 'https://music.163.com/' },
-        signal: AbortSignal.timeout(4500)
-      });
-      const location = response.headers.get('location');
-      await response.body?.cancel().catch(() => {});
-      if (response.status === 404 || response.status === 403 || response.status === 451) return null;
-      if (!location || !location.startsWith('http') || location.includes('/404') || location.includes('/jd-musicrep-ts/')) return null;
-      const url = new URL(location);
-      if (!url.hostname.endsWith('.126.net') && !url.hostname.endsWith('.music.126.net')) return null;
-      return await checkStream(url.href, this.id);
-    } catch {
+      const result = await getJson('https://music.163.com/api/song/enhance/player/url',
+        { ids: '[' + sourceId + ']', br: 128000 }, 'https://music.163.com/');
+      const file = result.data?.find(item => String(item.id) === String(sourceId));
+      if (file?.url && !file.freeTrialInfo && file.br > 0 && file.br <= 128000 &&
+          new URL(file.url).hostname.endsWith('.126.net')) {
+        const stream = await checkStream(file.url, this.id);
+        if (stream) return stream;
+      }
+    } catch (error) {
+      standardError = error;
+    }
+    const endpoint = 'https://api.injahow.cn/meting/?type=url&id=' + encodeURIComponent(sourceId);
+    const response = await fetch(endpoint, {
+      redirect: 'manual',
+      headers: { Referer: 'https://music.163.com/' },
+      signal: AbortSignal.timeout(4500)
+    });
+    const location = response.headers.get('location');
+    await response.body?.cancel().catch(() => {});
+    if (response.status === 404 || response.status === 451) {
+      if (standardError) throw standardError;
       return null;
     }
+    if (response.status >= 400) throw Object.assign(new Error('网易云取源暂时失败 HTTP ' + response.status), { isRiskControl: response.status === 429 });
+    if (!location || !location.startsWith('http')) throw new Error('网易云接口没有返回音频地址');
+    if (location.includes('/404') || location.includes('/jd-musicrep-ts/')) return null;
+    const url = new URL(location);
+    if (!url.hostname.endsWith('.126.net')) throw new Error('网易云返回的音频地址暂时无法验证');
+    return await checkStream(url.href, this.id);
   }
 
   async getLyric(sourceId) {
@@ -198,10 +220,43 @@ export class KugouMusicProvider {
     return { tracks, hasMore: Number(data.data?.total) > page * limit };
   }
 
+  async standardHash(hash) {
+    try {
+      const response = await fetch('https://media.store.kugou.com/v1/get_res_privilege', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ relate: 1, userid: '0', vip: 0, appid: 1000, token: '',
+          behavior: 'download', area_code: '1', clientver: '8990', resource: [{ id: 0, type: 'audio', hash }] }),
+        signal: AbortSignal.timeout(1200)
+      });
+      if (!response.ok) { await response.body?.cancel(); return hash; }
+      const goods = (await response.json()).data?.[0]?.relate_goods;
+      // Only choose a bitrate variant supplied for this recording.
+      const standard = Array.isArray(goods) && goods.filter(item => isMusicSourceId('kugou', item.hash) &&
+        Number(item.info?.bitrate) >= 128 && Number(item.info?.bitrate) <= 160)
+        .sort((a, b) => Number(a.info.bitrate) - Number(b.info.bitrate))[0];
+      return standard ? standard.hash.toUpperCase() : hash;
+    } catch {
+      return hash;
+    }
+  }
+
   async resolveStream(sourceId) {
     if (!isMusicSourceId(this.id, sourceId)) return null;
-    const cleanId = String(sourceId).trim().toUpperCase();
+    const original = String(sourceId).trim().toUpperCase();
+    const standard = Date.now() < this.retryAfter ? original : await this.standardHash(original);
+    if (standard !== original) {
+      try {
+        const stream = await this.resolveHash(standard, original);
+        if (stream) return stream;
+      } catch (error) {
+        if (error.isRiskControl) throw error;
+      }
+    }
+    return this.resolveHash(original, original);
+  }
 
+  async resolveHash(cleanId, original) {
+    let supplierFailure;
     // 1. Try CYAPI VIP resolution if apikey is available
     if (this.cyapiKey) {
       try {
@@ -209,11 +264,12 @@ export class KugouMusicProvider {
         const res = await fetch(u, { signal: AbortSignal.timeout(6000) });
         if (res.ok) {
           const data = await res.json();
+          if (data.code === 429 || data.code >= 500) supplierFailure = new Error('酷狗取源暂时受限');
           if (data.code === 200 && data.data?.url) {
             const stream = await checkStream(data.data.url, this.id);
             if (stream) {
               if (data.data.lyrics) {
-                this.lyricsCache.set(cleanId, data.data.lyrics);
+                this.lyricsCache.set(original, data.data.lyrics);
               }
               return {
                 ...stream,
@@ -222,29 +278,28 @@ export class KugouMusicProvider {
               };
             }
           }
-        }
-      } catch {
-        // Fallback to mobile endpoint on timeout or error
+        } else if (res.status !== 404) supplierFailure = new Error('酷狗取源暂时失败');
+      } catch (error) {
+        supplierFailure = error;
       }
     }
 
     // 2. Fallback to public mobile endpoint
-    if (Date.now() < this.retryAfter) return null;
-    try {
-      const data = await getJson('https://m.kugou.com/app/i/getSongInfo.php',
-        { cmd: 'playInfo', hash: cleanId }, 'https://www.kugou.com/');
-      if (Number(data.status) !== 1 && (Number(data.errcode) === 1002 || /频繁|稍后再试|too many requests/i.test(data.error || ''))) {
-        this.retryAfter = Date.now() + 15_000;
-        return null;
-      }
-      if (Number(data.status) !== 1 || !data.url || data.hash?.toUpperCase() !== cleanId) return null;
-      // Filter out VIP 30s preview
-      if (data.is_free_part === 1 || Number(data.timeLength) <= 35) return null;
-      const source = await checkStream(data.url, this.id);
-      return source && { ...source, durationSec: Number(data.timeLength) || 0 };
-    } catch {
+    if (Date.now() < this.retryAfter) throw Object.assign(new Error('酷狗请求暂时受限'), { isRiskControl: true });
+    const data = await getJson('https://m.kugou.com/app/i/getSongInfo.php',
+      { cmd: 'playInfo', hash: cleanId }, 'https://www.kugou.com/');
+    if (Number(data.status) !== 1 && (Number(data.errcode) === 1002 || /频繁|稍后再试|too many requests/i.test(data.error || ''))) {
+      this.retryAfter = Date.now() + 15_000;
+      throw Object.assign(new Error('酷狗请求暂时受限'), { isRiskControl: true });
+    }
+    if (Number(data.status) !== 1 || !data.url || data.hash?.toUpperCase() !== cleanId) {
+      if (supplierFailure) throw supplierFailure;
       return null;
     }
+    // Filter out VIP 30s preview
+    if (data.is_free_part === 1 || Number(data.timeLength) <= 35) return null;
+    const source = await checkStream(data.url, this.id);
+    return source && { ...source, durationSec: Number(data.timeLength) || 0 };
   }
 
   async getLyric(sourceId) {
@@ -288,7 +343,7 @@ async function fetchYtSearch(body) {
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(5000)
   });
-  if (!response.ok) throw new Error('youtube music search HTTP ' + response.status);
+  if (!response.ok) throw Object.assign(new Error('YouTube Music 搜索接口返回 HTTP ' + response.status), { isRiskControl: response.status === 429 });
   return response.json();
 }
 
@@ -362,6 +417,38 @@ function parseYtShelfItem(item) {
 export class YoutubeMusicProvider {
   id = 'youtube';
   name = 'YouTube Music';
+  activeDownloads = 0;
+  downloadWaiters = new Set();
+
+  async acquireDownload() {
+    if (this.activeDownloads < 3) {
+      this.activeDownloads++;
+      return;
+    }
+    if (this.downloadWaiters.size >= 6) throw new Error('YouTube Music 下载繁忙');
+    await new Promise((resolve, reject) => {
+      const grant = () => {
+        clearTimeout(timer);
+        resolve();
+      };
+      const timer = setTimeout(() => {
+        this.downloadWaiters.delete(grant);
+        reject(new Error('YouTube Music 下载繁忙'));
+      }, 1500);
+      this.downloadWaiters.add(grant);
+    });
+  }
+
+  releaseDownload() {
+    const next = this.downloadWaiters.values().next().value;
+    if (next) {
+      this.downloadWaiters.delete(next);
+      next();
+    } else {
+      this.activeDownloads--;
+    }
+  }
+
   sessions = new Map();
   pending = new Map();
 
@@ -386,9 +473,14 @@ export class YoutubeMusicProvider {
       return cached;
     }
 
-    // Serialize work per query so concurrent "load more" requests share one cursor.
-    const previous = this.pending.get(key) || Promise.resolve();
-    const build = previous.catch(() => {}).then(() => this.buildSession(key, query, target));
+    const running = this.pending.get(key);
+    if (running) {
+      const session = await running;
+      if (session.tracks.length >= target || !session.continuation) return session;
+      return this.ensureSession(key, query, target);
+    }
+    if (this.pending.size >= 16) throw new Error('YouTube Music 曲库繁忙');
+    const build = this.buildSession(key, query, target);
     this.pending.set(key, build);
     try {
       return await build;
@@ -402,6 +494,7 @@ export class YoutubeMusicProvider {
     if (!session || Date.now() - session.updatedAt >= YT_SESSION_TTL_MS) {
       session = { tracks: [], ids: new Set(), continuation: null, updatedAt: Date.now() };
       const first = await fetchYtSearch({ context: { client: YT_CLIENT }, query, params: YT_SONGS_PARAMS });
+      if (!first.contents?.tabbedSearchResultsRenderer) throw new Error('YouTube Music 未返回有效的搜索页面');
       const shelf = first.contents?.tabbedSearchResultsRenderer?.tabs?.[0]?.tabRenderer?.content?.sectionListRenderer?.contents?.[0]?.musicShelfRenderer;
       this.appendTracks(session, shelf?.contents);
       session.continuation = readYtContinuation(shelf);
@@ -414,13 +507,7 @@ export class YoutubeMusicProvider {
     while (session.tracks.length < target && session.continuation && attempts < YT_MAX_CONTINUATION_ATTEMPTS) {
       attempts += 1;
       const before = session.tracks.length;
-      let next;
-      try {
-        next = await fetchYtSearch({ context: { client: YT_CLIENT }, continuation: session.continuation });
-      } catch {
-        session.continuation = null;
-        break;
-      }
+      const next = await fetchYtSearch({ context: { client: YT_CLIENT }, continuation: session.continuation });
       const shelf = next.continuationContents?.musicShelfContinuation;
       this.appendTracks(session, shelf?.contents);
       session.continuation = readYtContinuation(shelf);
@@ -450,7 +537,7 @@ export class YoutubeMusicProvider {
     if (!isMusicSourceId(this.id, sourceId)) return null;
     try {
       const ytDlpPath = process.env.YTDLP_PATH || '/usr/local/bin/yt-dlp';
-      if (!existsSync(ytDlpPath)) return null;
+      if (!existsSync(ytDlpPath)) throw new Error('YouTube Music 下载服务暂时不可用');
       const url = 'https://www.youtube.com/watch?v=' + sourceId;
       const trackKey = `youtube:${sourceId}:128`;
       const cacheDir = process.env.CHAT_MUSIC_CACHE_DIR || '/opt/chat-server/data/music_cache';
@@ -458,18 +545,11 @@ export class YoutubeMusicProvider {
       const audioFile = join(cacheDir, `${cacheKey}.audio`);
       const metaFile = join(cacheDir, `${cacheKey}.meta.json`);
 
-      // If already cached on disk, return immediately (0ms, no network delay)
-      try {
-        if (existsSync(metaFile) && existsSync(audioFile)) {
-          const meta = JSON.parse(await fsPromises.readFile(metaFile, 'utf8'));
-          if (meta?.complete) {
-            const stat = await fsPromises.stat(audioFile);
-            if (stat.size > 0 && stat.size === meta.size) {
-              return { url, mimeType: 'audio/mp4', providerChannel: this.id };
-            }
-          }
-        }
-      } catch {}
+      const existing = await openCompletedTrack(trackKey);
+      if (existing) {
+        await existing.file.close();
+        return { url, mimeType: existing.type, providerChannel: this.id };
+      }
 
       // Download directly into disk cache with yt-dlp to bypass googlevideo stream throttling & 403s
       const partFile = join(cacheDir, `${cacheKey}.audio.part`);
@@ -482,7 +562,8 @@ export class YoutubeMusicProvider {
       const args = [
         '--js-runtimes', `node:${nodePath}`,
         '--user-agent', ua,
-        '-f', 'ba[ext=m4a]/ba',
+        '-f', 'ba[abr>=124][abr<=160]/ba',
+        '--format-sort-force', '-S', 'abr~128,aext:m4a',
         '--no-playlist',
         '--no-warnings',
         '--socket-timeout', '10',
@@ -493,7 +574,13 @@ export class YoutubeMusicProvider {
       if (existsSync(cookiesPath)) {
         args.unshift('--cookies', cookiesPath);
       }
-      await execFileAsync(ytDlpPath, args, { timeout: 35000 });
+      await this.acquireDownload();
+      try {
+        await fsPromises.mkdir(cacheDir, { recursive: true });
+        await execFileAsync(ytDlpPath, args, { timeout: 35_000, killSignal: 'SIGKILL' });
+      } finally {
+        this.releaseDownload();
+      }
 
       if (existsSync(partFile)) {
         const stat = await fsPromises.stat(partFile);
@@ -501,13 +588,17 @@ export class YoutubeMusicProvider {
           await fsPromises.rename(partFile, audioFile);
           await fsPromises.writeFile(metaPartFile, JSON.stringify({ complete: true, size: stat.size }));
           await fsPromises.rename(metaPartFile, metaFile);
-          return { url, mimeType: 'audio/mp4', providerChannel: this.id };
+          const downloaded = await openCompletedTrack(trackKey);
+          if (!downloaded) throw new Error('下载的文件不是有效音频');
+          await downloaded.file.close();
+          return { url, mimeType: downloaded.type, providerChannel: this.id };
         }
       }
     } catch (err) {
-      console.warn('[YoutubeProvider] resolveStream failed for ' + sourceId + ':', err.message);
+      if (/video unavailable|video has been removed|private video/i.test(err.stderr || '')) return null;
+      throw new Error('YouTube Music 暂时无法取得音频');
     }
-    return null;
+    throw new Error('YouTube Music 下载未生成音频');
   }
 
   async getLyric() {

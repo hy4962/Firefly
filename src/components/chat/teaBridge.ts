@@ -37,6 +37,12 @@ export function buildTeaSendBodies(packet: any): Array<Record<string, unknown>> 
 	const text = String(packet?.content || "");
 	const replyTo = String(packet?.replyToUid || "");
 	const threadRoot = String(packet?.threadRootUid || "");
+	const txnId = String(packet?.txnId || "");
+	const mentionIds = Array.isArray(packet?.mentionEntities)
+		? packet.mentionEntities
+				.map((entity: any) => String(entity?.userKey || ""))
+				.filter((key: string) => /^@[^\s:]+:[^\s]+$/.test(key))
+		: [];
 	const bodies: Array<Record<string, unknown>> = [];
 	// 从别处复制渲染好的图片时剪贴板可能只给 Markdown 文本。
 	// 这里转成 m.image，别让其他 Matrix 客户端看到 ![]() 原文。
@@ -54,12 +60,14 @@ export function buildTeaSendBodies(packet: any): Array<Record<string, unknown>> 
 				filename: img.alt,
 				replyTo: i === 0 ? replyTo : "",
 				threadRoot: i === 0 ? threadRoot : "",
+				txnId: i === 0 ? txnId : "",
+				mentions: i === 0 ? mentionIds : [],
 			});
 		});
 		return bodies;
 	}
 	if (!attachments.length) {
-		bodies.push({ text, replyTo, threadRoot });
+		bodies.push({ text, replyTo, threadRoot, txnId, mentions: mentionIds });
 		return bodies;
 	}
 	attachments.forEach((att, i) => {
@@ -70,13 +78,25 @@ export function buildTeaSendBodies(packet: any): Array<Record<string, unknown>> 
 			filename: String(att?.name || ""),
 			replyTo: first ? replyTo : "",
 			threadRoot: first ? threadRoot : "",
+			txnId: first ? txnId : "",
+			mentions: first ? mentionIds : [],
+			info: {
+				w: Number(att?.width) || 0,
+				h: Number(att?.height) || 0,
+				size: Number(att?.size) || 0,
+				mimetype: String(att?.mimeType || ""),
+			},
 		};
 		if (att?.type === "image" && mxc) {
 			bodies.push({ ...base, imageUrl: mxc });
 		} else if (att?.type === "video" && mxc) {
 			bodies.push({ ...base, videoUrl: mxc });
+		} else if (att?.type === "audio" && mxc) {
+			bodies.push({ ...base, audioUrl: mxc });
+		} else if (att?.type === "file" && mxc) {
+			bodies.push({ ...base, fileUrl: mxc });
 		} else {
-			// 文件/音频暂无原生附件事件，至少把链接发出去，别把消息吞掉。
+			// HTTP attachments are still forwarded as a link rather than dropped.
 			bodies.push({
 				...base,
 				text: [base.text, String(att?.url || "")].filter(Boolean).join("\n"),
@@ -105,18 +125,38 @@ export function isTeaBridgeBase(url: string): boolean {
 	}
 }
 
+function mapReactionMap(value: any): Record<string, string[]> {
+	const out: Record<string, string[]> = {};
+	if (!Array.isArray(value)) return out;
+	for (const item of value) {
+		const key = String(item?.key || "").trim();
+		if (!key) continue;
+		const senders: string[] = Array.isArray(item?.senders)
+			? item.senders.map((sender: unknown) => String(sender)).filter(Boolean)
+			: [];
+		out[key] = [...new Set<string>(senders)];
+	}
+	return out;
+}
+
 function mapMessage(m: any, id: number): any {
 	const attachments = m.image
-		? [{ url: m.image, width: m.imageW || 0, height: m.imageH || 0, type: "image" }]
+		? [{ url: m.image, width: m.imageW || 0, height: m.imageH || 0, type: "image", isSticker: Boolean(m.emoticon) }]
 		: m.video
-			? [{ url: m.video, poster: m.poster || "", width: m.videoInfo?.w || 0, height: m.videoInfo?.h || 0, type: "video" }]
-			: [];
+			? [{ url: m.video, thumbnailUrl: m.poster || "", width: m.videoInfo?.w || 0, height: m.videoInfo?.h || 0, type: "video" }]
+			: m.audio
+				? [{ url: m.audio, name: m.filename || "", size: m.fileInfo?.size || 0, duration: m.fileInfo?.duration || 0, type: "audio" }]
+				: m.file
+					? [{ url: m.file, name: m.filename || "", size: m.fileInfo?.size || 0, type: "file" }]
+					: [];
 	return {
 		id,
 		msgUid: String(m.id || `${m.ts}-${id}`),
-		kind: "user",
+		matrixEventId: String(m.id || ""),
+		kind: m.kind === "poll" || m.poll ? "poll" : "user",
 		msgType: "text",
 		userKey: String(m.sender || ""),
+		matrixSender: String(m.sender || ""),
 		name: String(m.nick || m.sender || "茶友"),
 		avatar: String(m.avatar || ""),
 		url: "",
@@ -127,10 +167,27 @@ function mapMessage(m: any, id: number): any {
 		content: String(m.text || ""),
 		attachments,
 		createdAt: Number(m.ts) || Date.now(),
-		reactions: m.reactions || {},
+		reactions: mapReactionMap(m.reactions),
 		replyTo: m.reply
-			? { msgUid: String(m.reply.id || ""), name: String(m.reply.who || ""), content: String(m.reply.text || "") }
+			? {
+					msgUid: String(m.reply.id || ""),
+					userKey: "",
+					name: String(m.reply.who || ""),
+					content: String(m.reply.text || ""),
+				}
 			: null,
+		threadRootUid: String(m.threadRoot || ""),
+		...(m.poll
+			? {
+					poll: {
+						question: String(m.poll.question || m.text || ""),
+						answers: Array.isArray(m.poll.answers) ? m.poll.answers : [],
+						maxSelections: Math.max(1, Number(m.poll.maxSelections) || 1),
+						votes: m.poll.votes && typeof m.poll.votes === "object" ? m.poll.votes : {},
+						ended: Boolean(m.poll.ended),
+					},
+				}
+			: {}),
 	};
 }
 
@@ -146,6 +203,8 @@ function mapMember(m: any): any {
 		badgeType: "tag",
 		isAdmin: false,
 		status: "",
+		bio: "",
+		isFocused: false,
 		online: true,
 	};
 }
@@ -159,6 +218,23 @@ const EMPTY_MUSIC = {
 	voteThreshold: 3,
 	serverTime: Date.now(),
 };
+
+function applyEdits(messages: any[], edits: any[]): any[] {
+	if (!edits?.length) return messages;
+	const byTarget = new Map(edits.map((edit) => [String(edit?.msgUid || ""), edit]));
+	return messages.map((message) => {
+		const edit = byTarget.get(String(message.msgUid || ""));
+		return edit
+			? {
+					...message,
+					content: String(edit.content || message.content || ""),
+					isEdited: true,
+					editedAt: Number(edit.editedAt || Date.now()),
+					mentionKeys: Array.isArray(edit.mentionKeys) ? edit.mentionKeys : [],
+				}
+			: message;
+	});
+}
 
 class TeaBridgeSocket extends EventTarget {
 	static readonly CONNECTING = 0;
@@ -187,13 +263,17 @@ class TeaBridgeSocket extends EventTarget {
 	private msgSeq = 0;
 	private closed = false;
 	private jukeSocket: WebSocket | null = null;
+	private seenRedactions = new Set<string>();
+	private typingSnapshot = "";
+	private receiptSnapshot = "";
+	private pollVotes = new Map<string, Record<string, string[]>>();
 	constructor(url: string) {
 		super();
 		this.url = url;
 		const u = new URL(url, typeof location === "undefined" ? "https://localhost/" : location.href);
 		this.base = `${u.protocol === "wss:" ? "https" : "http"}://${u.host}`;
 		this.room = u.searchParams.get("room") || "lobby";
-		this.token = u.searchParams.get("token") || "";
+		this.token = u.searchParams.get("token") || readStoredAuthToken();
 		this.addEventListener("open", (e) => this.onopen?.(e));
 		this.addEventListener("message", (e) => this.onmessage?.(e as MessageEvent));
 		this.addEventListener("close", (e) => this.onclose?.(e as CloseEvent));
@@ -208,6 +288,9 @@ class TeaBridgeSocket extends EventTarget {
 		const wsBase = this.base.replace(/^http/, "ws");
 		const socket = new nativeWebSocket(`${wsBase}/juke/ws?room=${encodeURIComponent(this.room)}`);
 		this.jukeSocket = socket;
+		socket.addEventListener("open", () => {
+			socket.send(JSON.stringify({ type: "auth", user: this.readStoredUser() }));
+		});
 		socket.addEventListener("message", (event) => {
 			if (typeof event.data !== "string") return;
 			try {
@@ -217,6 +300,10 @@ class TeaBridgeSocket extends EventTarget {
 				// 非 JSON 心跳帧忽略。
 			}
 		});
+	}
+
+	private backendRoomId(): string {
+		return this.room === "interconnect" ? "lobby" : this.room;
 	}
 
 	private emit(packet: Record<string, unknown>) {
@@ -236,9 +323,12 @@ class TeaBridgeSocket extends EventTarget {
 
 	private async connect() {
 		try {
-			const [roomData, syncData] = await Promise.all([
-				this.getJson(`/api/room?room=${encodeURIComponent(this.room)}`),
-				this.getJson(`/api/sync?room=${encodeURIComponent(this.room)}`),
+			const [roomData, syncData, pinData] = await Promise.all([
+				this.getJson(`/api/room?room=${encodeURIComponent(this.backendRoomId())}`),
+				this.getJson(`/api/sync?room=${encodeURIComponent(this.backendRoomId())}`),
+				this.getJson(`/api/pins?room=${encodeURIComponent(this.backendRoomId())}`).catch(
+					() => ({ pins: [] }),
+				),
 			]);
 			if (this.closed) return;
 			this.since = String(syncData?.next || "");
@@ -252,8 +342,19 @@ class TeaBridgeSocket extends EventTarget {
 				}
 			}
 			const messages = Array.isArray(syncData?.messages)
-				? syncData.messages.map((m: any) => mapMessage(m, ++this.msgSeq))
+				? applyEdits(
+						syncData.messages.map((m: any) => mapMessage(m, ++this.msgSeq)),
+						Array.isArray(syncData?.edits) ? syncData.edits : [],
+					)
 				: [];
+			const pinnedDetails = Array.isArray(pinData?.pins)
+				? pinData.pins.map((message: any) => mapMessage(message, ++this.msgSeq))
+				: [];
+			for (const message of messages) {
+				if (message.kind === "poll" && message.poll) {
+					this.pollVotes.set(message.msgUid, message.poll.votes || {});
+				}
+			}
 			this.readyState = this.OPEN;
 			this.dispatchEvent(new Event("open"));
 			this.emit({
@@ -261,14 +362,31 @@ class TeaBridgeSocket extends EventTarget {
 				roomId: this.room,
 				self,
 				messages,
+				hasMoreHistory: messages.length >= 40,
+				oldestHistoryId: messages[0]?.id || 0,
 				members,
 				observers: [],
 				observerCount: 0,
 				totalCount: Number(roomData?.online || members.length || 0),
 				totalChatters: Number(roomData?.totalChatters || 0),
+				pinnedUids: pinnedDetails.map((message: any) => message.msgUid),
+				pinnedDetails,
 				music: EMPTY_MUSIC,
 				serverTime: Date.now(),
+				topic: String(roomData?.room?.desc || ""),
+				roomAvatar: String(roomData?.room?.avatar || ""),
+				matrixRoomName: String(roomData?.room?.name || ""),
+				roomMeta: roomData?.room
+					? {
+							name: String(roomData.room.name || this.room),
+							subtitle: String(roomData.room.desc || ""),
+							avatar: String(roomData.room.avatar || ""),
+						}
+					: undefined,
 			});
+			if (self && this.jukeSocket?.readyState === 1) {
+				this.jukeSocket.send(JSON.stringify({ type: "auth", user: self }));
+			}
 			void this.poll();
 			void this.pollMembers();
 		} catch (err) {
@@ -281,15 +399,99 @@ class TeaBridgeSocket extends EventTarget {
 	private async poll() {
 		while (!this.closed) {
 			try {
-				const query = new URLSearchParams({ room: this.room, timeout: "25000" });
+				const query = new URLSearchParams({
+					room: this.backendRoomId(),
+					timeout: "25000",
+				});
 				if (this.since) query.set("since", this.since);
 				const data = await this.getJson(`/api/sync?${query.toString()}`);
 				if (data?.next) this.since = String(data.next);
 				for (const m of data?.messages || []) {
-					this.emit({ type: "chat:message", roomId: this.room, message: mapMessage(m, ++this.msgSeq) });
+					const message = mapMessage(m, ++this.msgSeq);
+					if (
+						message.kind === "poll" &&
+						this.pollVotes.has(message.msgUid)
+					) {
+						this.pollVotes.set(message.msgUid, message.poll?.votes || {});
+						this.emit({
+							type: "chat:poll_updated",
+							roomId: this.room,
+							msgUid: message.msgUid,
+							votes: message.poll?.votes || {},
+							ended: Boolean(message.poll?.ended),
+						});
+					} else {
+						if (message.kind === "poll") {
+							this.pollVotes.set(message.msgUid, message.poll?.votes || {});
+						}
+						this.emit({
+							type: "chat:message",
+							roomId: this.room,
+							message,
+						});
+					}
 				}
 				for (const [uid, reaction] of Object.entries(data?.reactions || {})) {
-					this.emit({ type: "chat:reaction_updated", roomId: this.room, msgUid: uid, reactions: reaction });
+					this.emit({
+						type: "chat:reaction_updated",
+						roomId: this.room,
+						msgUid: uid,
+						reactions: mapReactionMap(reaction),
+					});
+				}
+				for (const edit of data?.edits || []) {
+					const msgUid = String(edit?.msgUid || "");
+					if (!msgUid) continue;
+					this.emit({
+						type: "chat:edited",
+						roomId: this.room,
+						msgUid,
+						content: String(edit.content || ""),
+						editedAt: Number(edit.editedAt || Date.now()),
+						mentionKeys: Array.isArray(edit.mentionKeys) ? edit.mentionKeys : [],
+						mentionEntities: [],
+					});
+				}
+				const typing = Array.isArray(data?.typing) ? data.typing.map(String) : [];
+				const typingKey = typing.join("\u0000");
+				if (typingKey !== this.typingSnapshot) {
+					this.typingSnapshot = typingKey;
+					this.emit({
+						type: "chat:typing",
+						roomId: this.room,
+						users: typing,
+					});
+				}
+				const receipts = data?.receipts && typeof data.receipts === "object"
+					? data.receipts
+					: {};
+				const receiptKey = JSON.stringify(receipts);
+				if (receiptKey !== this.receiptSnapshot) {
+					this.receiptSnapshot = receiptKey;
+					for (const [msgUid, value] of Object.entries(receipts)) {
+						const readers = Array.isArray((value as any)?.readers)
+							? (value as any).readers
+							: [];
+						for (const reader of readers) {
+							this.emit({
+								type: "chat:receipt_update",
+								roomId: this.room,
+								reader: {
+									userKey: String(reader.id || reader.userKey || ""),
+									name: String(reader.nick || reader.name || reader.id || "茶友"),
+									avatar: String(reader.avatar || ""),
+									msgUid,
+									ts: Number(reader.ts || Date.now()),
+								},
+							});
+						}
+					}
+				}
+				for (const redaction of data?.redactions || []) {
+					const msgUid = String(redaction?.id || "");
+					if (!msgUid || this.seenRedactions.has(msgUid)) continue;
+					this.seenRedactions.add(msgUid);
+					this.emit({ type: "chat:recalled", roomId: this.room, msgUid });
 				}
 			} catch {
 				await sleep(2000);
@@ -301,7 +503,9 @@ class TeaBridgeSocket extends EventTarget {
 	private async pollMembers() {
 		while (!this.closed) {
 			try {
-				const data = await this.getJson(`/api/room?room=${encodeURIComponent(this.room)}`);
+				const data = await this.getJson(
+					`/api/room?room=${encodeURIComponent(this.backendRoomId())}`,
+				);
 				const members = Array.isArray(data?.members) ? data.members.map(mapMember) : [];
 				this.emit({
 					type: "presence:update",
@@ -337,18 +541,85 @@ class TeaBridgeSocket extends EventTarget {
 				break;
 			}
 			case "chat:typing":
-				void this.post("/api/typing", { typing: Boolean(packet.isTyping) });
+				void this.post("/api/typing", {
+					active: Boolean(packet.isTyping ?? packet.typing),
+				});
 				break;
 			case "chat:receipt":
-				void this.post("/api/receipt", { msgUid: String(packet.msgUid || "") });
+			case "chat:mark_read":
+				if (packet.msgUid) {
+					void this.post("/api/receipt", {
+						eventId: String(packet.msgUid),
+					});
+				}
 				break;
 			case "chat:reaction":
-				void this.post("/api/reaction", { msgUid: String(packet.msgUid || ""), emoji: String(packet.emoji || "") });
+				void this.post("/api/reaction", {
+					eventId: String(packet.msgUid || ""),
+					key: String(packet.key || packet.emoji || ""),
+				});
+				break;
+			case "chat:load_history":
+				void this.loadHistory(packet);
+				break;
+			case "chat:recall":
+			case "chat:delete":
+				void this.recallMessage(String(packet.msgUid || ""));
+				break;
+			case "chat:edit":
+				void this.editMessage(packet);
+				break;
+			case "chat:pin":
+				void this.pinMessage(packet);
+				break;
+			case "chat:poll_create":
+				void this.createPoll(packet);
+				break;
+			case "chat:poll_vote":
+				void this.votePoll(packet);
+				break;
+			case "chat:poll_end":
+				void this.endPoll(packet);
+				break;
+			case "chat:set_topic":
+			case "chat:set_room_name":
+			case "chat:set_room_avatar":
+			case "chat:set_room_join_rule":
+			case "chat:set_room_history_visibility":
+			case "chat:set_room_guest_access":
+			case "chat:set_room_canonical_alias":
+			case "chat:set_room_power_levels":
+				void this.roomAction(packet);
+				break;
+			case "auth:update_profile":
+				void this.updateProfile(packet);
+				break;
+			case "auth:sync": {
+				const token = String(packet?.token || "").trim();
+				if (token) this.token = token;
+				const user = this.readStoredUser();
+				if (this.jukeSocket?.readyState === 1) {
+					this.jukeSocket.send(JSON.stringify({ type: "auth", user }));
+				}
+				this.emit({
+					type: "auth:result",
+					user,
+					roomId: this.room,
+				});
+				break;
+			}
+			case "auth:logout":
+				this.token = "";
+				this.emit({ type: "auth:result", user: null });
 				break;
 			case "room:switch":
 				this.room = String(packet.roomId || "lobby");
 				this.since = "";
 				this.msgSeq = 0;
+				this.seenRedactions.clear();
+				this.typingSnapshot = "";
+				this.receiptSnapshot = "";
+				this.pollVotes.clear();
 				this.openJukeSocket();
 				void this.connect();
 				break;
@@ -361,15 +632,337 @@ class TeaBridgeSocket extends EventTarget {
 		}
 	}
 
+	private async loadHistory(packet: any) {
+		const beforeUid = String(packet?.beforeUid || "");
+		if (!beforeUid) {
+			this.emit({
+				type: "chat:history_batch",
+				roomId: this.room,
+				messages: [],
+				hasMoreHistory: false,
+			});
+			return;
+		}
+		try {
+			const query = new URLSearchParams({
+				room: this.backendRoomId(),
+				event: beforeUid,
+			});
+			const data = await this.getJson(`/api/around?${query.toString()}`);
+			const beforeCreatedAt = Number(packet?.beforeCreatedAt || 0);
+			const seen = new Set<string>();
+			const messages = (Array.isArray(data?.messages) ? data.messages : [])
+				.map((message: any) => mapMessage(message, ++this.msgSeq))
+				.filter((message: any) => {
+					if (!message.msgUid || seen.has(message.msgUid)) return false;
+					seen.add(message.msgUid);
+					return !beforeCreatedAt || message.createdAt < beforeCreatedAt;
+				});
+			this.emit({
+				type: "chat:history_batch",
+				roomId: this.room,
+				messages,
+				hasMoreHistory: Boolean(data?.hasOlder),
+				oldestHistoryId: messages[0]?.id || 0,
+			});
+		} catch {
+			this.emit({
+				type: "chat:history_batch",
+				roomId: this.room,
+				messages: [],
+				hasMoreHistory: false,
+			});
+		}
+	}
+
+	private async recallMessage(msgUid: string) {
+		if (!msgUid) return;
+		await this.post("/api/recall", { eventId: msgUid });
+	}
+
+	private async editMessage(packet: any) {
+		const msgUid = String(packet?.msgUid || "");
+		const content = String(packet?.content || "");
+		if (!msgUid || !content.trim()) return;
+		try {
+			const data = await this.postJson("/api/edit", {
+				eventId: msgUid,
+				content,
+			});
+			if (!data?.ok) return;
+			this.emit({
+				type: "chat:edited",
+				roomId: this.room,
+				msgUid,
+				content,
+				editedAt: Number(data.editedAt || Date.now()),
+				mentionKeys: packet?.mentionEntities?.map(
+					(entity: any) => String(entity?.userKey || ""),
+				) ?? [],
+				mentionEntities: packet?.mentionEntities ?? [],
+			});
+		} catch {
+			// The Matrix edit endpoint is optional; keep the composer usable on failure.
+		}
+	}
+
+	private async pinMessage(packet: any) {
+		const msgUid = String(packet?.msgUid || "");
+		if (!msgUid) return;
+		try {
+			const data = await this.postJson("/api/pin", {
+				eventId: msgUid,
+				unpin: Boolean(packet?.unpin),
+			});
+			if (!data?.ok) return;
+			this.emit({
+				type: "chat:pinned_update",
+				roomId: this.room,
+				pinnedUids: Array.isArray(data.pinnedUids) ? data.pinnedUids : [],
+			});
+		} catch {
+			// Ignore transient failures; a later sync snapshot will restore the room state.
+		}
+	}
+
+	private async createPoll(packet: any) {
+		const question = String(packet?.question || "").trim();
+		const answers = Array.isArray(packet?.answers)
+			? packet.answers.map((answer: unknown) => String(answer || "").trim()).filter(Boolean)
+			: [];
+		if (!question || answers.length < 2) return;
+		try {
+			const data = await this.postJson("/api/poll/create", {
+				question,
+				answers,
+				maxSelections: Number(packet?.maxSelections) || 1,
+			});
+			const user = this.readStoredUser();
+			const poll = {
+				question: String(data?.question || question),
+				answers: Array.isArray(data?.answers) ? data.answers : [],
+				maxSelections: Math.max(1, Number(data?.maxSelections) || 1),
+				votes: {},
+				ended: false,
+			};
+			const message = {
+				id: ++this.msgSeq,
+				msgUid: String(data?.id || ""),
+				matrixEventId: String(data?.id || ""),
+				kind: "poll",
+				msgType: "text",
+				userKey: String(user?.userKey || ""),
+				matrixSender: String(user?.userKey || ""),
+				name: String(user?.name || "茶友"),
+				avatar: String(user?.avatar || ""),
+				url: String(user?.url || ""),
+				site: String(user?.site || ""),
+				badge: String(user?.badge || ""),
+				badgeType: String(user?.badgeType || "tag"),
+				isAdmin: Boolean(user?.isAdmin),
+				content: poll.question,
+				attachments: [],
+				createdAt: Number(data?.ts || Date.now()),
+				reactions: {},
+				poll,
+			};
+			this.pollVotes.set(message.msgUid, {});
+			this.emit({ type: "chat:message", roomId: this.room, message });
+		} catch {
+			this.emit({
+				type: "error",
+				code: "POLL_CREATE_FAILED",
+				message: "投票没有创建成功，请稍后重试",
+			});
+		}
+	}
+
+	private async votePoll(packet: any) {
+		const pollUid = String(packet?.pollUid || "");
+		const answerId = String(packet?.answerId || "");
+		if (!pollUid || !answerId) return;
+		try {
+			await this.postJson("/api/poll/vote", { pollUid, answerId });
+			const user = this.readStoredUser();
+			const votes = { ...(this.pollVotes.get(pollUid) || {}) };
+			for (const [key, users] of Object.entries(votes)) {
+				votes[key] = users.filter((key) => key !== user?.userKey);
+			}
+			votes[answerId] = [
+				...(votes[answerId] || []),
+				String(user?.userKey || ""),
+			].filter(Boolean);
+			this.pollVotes.set(pollUid, votes);
+			this.emit({
+				type: "chat:poll_updated",
+				roomId: this.room,
+				msgUid: pollUid,
+				votes,
+				ended: false,
+			});
+		} catch {
+			this.emit({
+				type: "error",
+				code: "POLL_VOTE_FAILED",
+				message: "投票没有提交成功，请重试",
+			});
+		}
+	}
+
+	private async endPoll(packet: any) {
+		const pollUid = String(packet?.pollUid || "");
+		if (!pollUid) return;
+		try {
+			await this.postJson("/api/poll/end", { pollUid });
+			this.emit({
+				type: "chat:poll_updated",
+				roomId: this.room,
+				msgUid: pollUid,
+				votes: this.pollVotes.get(pollUid) || {},
+				ended: true,
+			});
+		} catch {
+			this.emit({
+				type: "error",
+				code: "POLL_END_FAILED",
+				message: "结束投票失败，请重试",
+			});
+		}
+	}
+
+	private async roomAction(packet: any) {
+		const requestId = String(packet?.requestId || "");
+		try {
+			const data = await this.postJson("/api/room/action", {
+				action: packet?.type,
+				topic: packet?.topic,
+				roomName: packet?.roomName,
+				avatar: packet?.avatar,
+				joinRule: packet?.joinRule,
+				historyVisibility: packet?.historyVisibility,
+				guestAccess: packet?.guestAccess,
+				canonicalAlias: packet?.canonicalAlias,
+				altAliases: packet?.altAliases,
+				patch: packet?.patch,
+			});
+			this.emit({
+				type: "chat:room_action_result",
+				requestId,
+				action: packet?.type,
+				ok: Boolean(data?.ok),
+				roomId: this.room,
+			});
+			if (packet?.type === "chat:set_topic") {
+				this.emit({ type: "chat:topic_update", roomId: this.room, topic: String(packet.topic || "") });
+			} else if (packet?.type === "chat:set_room_name") {
+				this.emit({
+					type: "chat:room_name_update",
+					roomId: this.room,
+					matrixRoomName: String(packet.roomName || ""),
+				});
+			} else if (packet?.type === "chat:set_room_avatar") {
+				this.emit({
+					type: "chat:room_avatar_update",
+					roomId: this.room,
+					avatar: String(packet.avatar || ""),
+				});
+			}
+		} catch (error) {
+			this.emit({
+				type: "chat:room_action_result",
+				requestId,
+				action: packet?.type,
+				ok: false,
+				error: error instanceof Error ? error.message : "房间设置更新失败",
+				roomId: this.room,
+			});
+		}
+	}
+
+	private async updateProfile(packet: any) {
+		const stored = this.readStoredUser();
+		const requestId = String(packet?.requestId || "");
+		const nick = String(packet?.nickname || stored?.name || "").trim();
+		if (!nick) {
+			if (requestId) {
+				this.emit({
+					type: "auth:status_result",
+					requestId,
+					stage: "save_failed",
+				});
+			}
+			return;
+		}
+		try {
+			const data = await this.postJson("/api/profile", {
+				nick,
+				signature: String(packet?.bio || stored?.bio || ""),
+				website: String(packet?.url || stored?.url || ""),
+				avatarUrl: String(packet?.avatar || stored?.avatar || ""),
+				status: String(packet?.status || stored?.status || ""),
+				emailNotify: Boolean(packet?.notifyEmail ?? stored?.notifyEmail),
+			});
+			if (!data?.ok) throw new Error(String(data?.error || "profile update failed"));
+			if (requestId) {
+				this.emit({
+					type: "auth:status_result",
+					requestId,
+					stage: "saved",
+				});
+				this.emit({
+					type: "auth:status_result",
+					requestId,
+					stage: "synced",
+				});
+			}
+			const user = {
+				...stored,
+				userKey: String(data?.user?.id || stored?.userKey || ""),
+				name: String(data?.user?.nick || nick),
+				avatar: String(data?.user?.avatar || packet?.avatar || stored?.avatar || ""),
+				url: String(packet?.url || stored?.url || ""),
+				bio: String(packet?.bio || stored?.bio || ""),
+				status: String(data?.user?.status || packet?.status || stored?.status || ""),
+			};
+			this.emit({ type: "auth:result", user, roomId: this.room });
+		} catch {
+			if (requestId) {
+				this.emit({
+					type: "auth:status_result",
+					requestId,
+					stage: "save_failed",
+				});
+			}
+		}
+	}
+
+	private readStoredUser(): any {
+		if (typeof localStorage === "undefined") return null;
+		try {
+			return JSON.parse(localStorage.getItem("fireflyChatSessionUser") || "null");
+		} catch {
+			return null;
+		}
+	}
+
+	private async postJson(path: string, body: Record<string, unknown>): Promise<any> {
+		const query = new URLSearchParams({ room: this.backendRoomId() });
+		const response = await fetch(`${this.base}${path}?${query.toString()}`, {
+			method: "POST",
+			headers: { "Content-Type": "application/json", ...this.authHeaders() },
+			credentials: "omit",
+			body: JSON.stringify(body),
+		});
+		const data = await response.json().catch(() => ({}));
+		if (!response.ok || data?.ok === false) {
+			throw new Error(String(data?.error || `${response.status} ${path}`));
+		}
+		return data;
+	}
+
 	private async post(path: string, body: Record<string, unknown>) {
 		try {
-			const query = new URLSearchParams({ room: this.room });
-			await fetch(`${this.base}${path}?${query.toString()}`, {
-				method: "POST",
-				headers: { "Content-Type": "application/json", ...this.authHeaders() },
-				credentials: "omit",
-				body: JSON.stringify(body),
-			});
+			await this.postJson(path, body);
 		} catch {
 			// 发送失败由随后到达的 sync 结果体现，这里不打断 UI。
 		}
@@ -381,6 +974,20 @@ class TeaBridgeSocket extends EventTarget {
 		this.readyState = this.CLOSED;
 		this.jukeSocket?.close();
 		this.dispatchEvent(new CloseEvent("close", { code, reason, wasClean: true }));
+	}
+}
+
+function readStoredAuthToken(): string {
+	if (typeof localStorage === "undefined") return "";
+	try {
+		const guest = localStorage.getItem("fireflyChatGuestToken")?.trim() || "";
+		if (guest) return guest;
+		const raw = localStorage.getItem("WALINE_USER");
+		if (!raw) return "";
+		const user = JSON.parse(raw);
+		return typeof user?.token === "string" ? user.token.trim() : "";
+	} catch {
+		return "";
 	}
 }
 

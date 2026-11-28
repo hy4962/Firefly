@@ -574,6 +574,10 @@ function normalize(ev, members, c, base, eventMap) {
 	let video = "";
 	let poster = "";
 	let videoInfo = null;
+	let audio = "";
+	let file = "";
+	let filename = "";
+	let fileInfo = null;
 	if (msgtype === "m.video" && content.url && /^mxc:\/\//.test(content.url)) {
 		video = `${base}/api/media?u=${enc(content.url)}`;
 		const thumb =
@@ -591,9 +595,18 @@ function normalize(ev, members, c, base, eventMap) {
 		const fn = typeof content.filename === "string" ? content.filename : "";
 		text = fn && fn !== text ? text : "";
 	}
-	if (!video && TYPE_ICON[msgtype] && content.url && /^mxc:\/\//.test(content.url)) {
-		// 文件/语音：先给一个可点开的链接提示，正文用 body 兜底
-		text = `${TYPE_ICON[msgtype]} ${text || msgtype}`;
+	if (!video && (msgtype === "m.audio" || msgtype === "m.file") && content.url && /^mxc:\/\//.test(content.url)) {
+		const url = `${base}/api/media?u=${enc(content.url)}`;
+		filename = typeof content.filename === "string" && content.filename ? content.filename : text;
+		fileInfo = {
+			size: Number(info.size) || 0,
+			duration: Number(info.duration) || 0,
+			mimetype: typeof info.mimetype === "string" ? info.mimetype : "",
+		};
+		if (msgtype === "m.audio") audio = url;
+		else file = url;
+		// The attachment renders the filename and actions; keep only a real caption here.
+		text = filename && text !== filename ? text : "";
 	}
 
 	// 别的站点用共享账号转发时，靠协议头还原身份
@@ -693,10 +706,171 @@ function normalize(ev, members, c, base, eventMap) {
 		video,
 		poster,
 		videoInfo,
+		audio,
+		file,
+		filename,
+		fileInfo,
 		reply,
 		emoticon,
 		threadRoot,
 	};
+}
+
+function messageEditOf(ev) {
+	const rel = ev?.content?.["m.relates_to"];
+	const next = ev?.content?.["m.new_content"];
+	if (rel?.rel_type !== "m.replace" || !isEventId(rel.event_id)) return null;
+	const body = typeof next?.body === "string" ? next.body : "";
+	if (!body) return null;
+	return {
+		msgUid: rel.event_id,
+		content: body,
+		editedAt: ev.origin_server_ts || Date.now(),
+		mentionKeys: Array.isArray(next?.["m.mentions"]?.user_ids)
+			? next["m.mentions"].user_ids.filter((id) => typeof id === "string")
+			: [],
+	};
+}
+
+function applyMessageEdits(messages, edits) {
+	if (!edits?.length) return messages;
+	const byTarget = new Map(edits.map((edit) => [edit.msgUid, edit]));
+	return messages.map((message) => {
+		const edit = byTarget.get(message.id);
+		return edit ? { ...message, text: edit.content } : message;
+	});
+}
+
+function chatMessageRecord(message, id = 1) {
+	if (!message) return null;
+	const attachments = message.image
+		? [{
+				type: "image",
+				url: message.image,
+				width: Number(message.imageW) || 0,
+				height: Number(message.imageH) || 0,
+			}]
+		: message.video
+			? [{
+					type: "video",
+					url: message.video,
+					thumbnailUrl: message.poster || "",
+					width: Number(message.videoInfo?.w) || 0,
+					height: Number(message.videoInfo?.h) || 0,
+				}]
+			: message.audio
+				? [{
+						type: "audio",
+						url: message.audio,
+						name: message.filename || "",
+						size: Number(message.fileInfo?.size) || 0,
+						duration: Number(message.fileInfo?.duration) || 0,
+					}]
+				: message.file
+					? [{
+							type: "file",
+							url: message.file,
+							name: message.filename || "",
+							size: Number(message.fileInfo?.size) || 0,
+						}]
+					: [];
+	return {
+		source: "matrix",
+		id,
+		msgUid: String(message.id || ""),
+		matrixEventId: String(message.id || ""),
+		kind: "user",
+		msgType: "text",
+		userKey: String(message.sender || ""),
+		matrixSender: String(message.sender || ""),
+		name: String(message.nick || "茶友"),
+		avatar: String(message.avatar || ""),
+		url: "",
+		site: String(message.site || ""),
+		badge: "",
+		badgeType: "tag",
+		isAdmin: false,
+		content: String(message.text || ""),
+		attachments,
+		replyTo: message.reply
+			? {
+					msgUid: String(message.reply.id || ""),
+					userKey: "",
+					name: String(message.reply.who || "茶友"),
+					content: String(message.reply.text || ""),
+				}
+			: null,
+		threadRootUid: String(message.threadRoot || ""),
+		createdAt: Number(message.ts) || Date.now(),
+		reactions: {},
+		...(message.kind === "poll" && message.poll
+			? { kind: "poll", poll: message.poll }
+			: {}),
+	};
+}
+
+function pollQuestion(content) {
+	const question = content?.question;
+	if (typeof question === "string") return question;
+	return String(
+		question?.["m.text"] ||
+		question?.m?.text ||
+		question?.text ||
+		content?.body ||
+		"投票",
+	);
+}
+
+function collectPollMessages(events, members, c, base) {
+	const starts = (events || []).filter((ev) => ev.type === "m.poll.start");
+	if (!starts.length) return [];
+	const responses = (events || []).filter((ev) => ev.type === "m.poll.response");
+	const ends = new Set(
+		(events || [])
+			.filter((ev) => ev.type === "m.poll.end")
+			.map((ev) => ev.content?.["m.relates_to"]?.event_id)
+			.filter(Boolean),
+	);
+	return starts.map((ev) => {
+		const sender = ev.sender || "";
+		const member = members.get(sender) || {};
+		const domain = sender.split(":")[1] || "";
+		const answers = Array.isArray(ev.content?.answers)
+			? ev.content.answers.map((answer, index) => ({
+					id: clean(answer?.id, 80) || `answer-${index + 1}`,
+					text: clean(answer?.["m.text"] || answer?.text || answer?.body, 120),
+				})).filter((answer) => answer.text)
+			: [];
+		const votes = {};
+		for (const response of responses) {
+			const rel = response.content?.["m.relates_to"];
+			if (rel?.rel_type !== "m.reference" || rel.event_id !== ev.event_id) continue;
+			for (const answerId of Array.isArray(response.content?.answers) ? response.content.answers : []) {
+				const key = String(answerId || "");
+				if (!key) continue;
+				(votes[key] ||= []).push(response.sender);
+			}
+		}
+		let avatar = member.avatar || "";
+		if (avatar.startsWith("mxc://")) avatar = `${base}/api/media?u=${enc(avatar)}`;
+		return {
+			id: ev.event_id,
+			sender,
+			ts: ev.origin_server_ts || Date.now(),
+			nick: member.nick || sender,
+			site: member.site || SITE_BY_SERVER[domain] || (domain === "matrix.0dm.cn" ? c.siteName : ""),
+			avatar,
+			text: pollQuestion(ev.content),
+			kind: "poll",
+			poll: {
+				question: pollQuestion(ev.content),
+				answers,
+				maxSelections: Math.max(1, Number(ev.content?.max_selections || ev.content?.maxSelections) || 1),
+				votes,
+				ended: ends.has(ev.event_id) || ev.content?.ended === true,
+			},
+		};
+	});
 }
 
 // m.reaction 用 m.relates_to 指向目标事件，按 event_id 聚合后附给前端
@@ -1498,8 +1672,69 @@ async function handleAround(c, url, base) {
 	const messages = events
 		.sort((a, b) => (a.origin_server_ts || 0) - (b.origin_server_ts || 0))
 		.map((ev) => normalize(ev, members, c, base, map))
-		.filter(Boolean);
+		.filter(Boolean)
+		.concat(collectPollMessages(events, members, c, base))
+		.sort((a, b) => a.ts - b.ts);
 	return json(200, { ok: true, target: eventId, messages, hasOlder: !!res.data.start, hasNewer: !!res.data.end });
+}
+
+async function handleMessageSource(c, url) {
+	const room = roomOf(c, url);
+	const msgUid = String(url.searchParams.get("msgUid") || "");
+	if (!isEventId(msgUid)) return fail(400, "消息标识不对");
+	const event = await mxJson(c, `/_matrix/client/v3/rooms/${enc(room.id)}/event/${enc(msgUid)}`);
+	return json(200, {
+		ok: true,
+		room: room.key,
+		msgUid,
+		matrixEventId: msgUid,
+		localRecord: null,
+		matrixEvent: event.ok ? event.data : null,
+		matrixError: event.ok ? null : String(event.data?.error || "没有找到 Matrix 原文"),
+	});
+}
+
+async function handleMemberDetail(c, url, base) {
+	const room = roomOf(c, url);
+	const rawKey = String(url.searchParams.get("userKey") || "").trim();
+	const userKey = rawKey.replace(/^matrix:/, "");
+	if (!userKey) return fail(400, "缺少成员标识");
+	const [members, badges] = await Promise.all([
+		getMembers(c, room.id),
+		readBadges(c).catch(() => new Map()),
+	]);
+	const member = members.get(userKey) || {};
+	const domain = userKey.split(":")[1] || "";
+	const avatar = member.avatar
+		? member.avatar.startsWith("mxc://")
+			? `${base}/api/media?u=${enc(member.avatar)}`
+			: member.avatar
+		: "";
+	const role = badges.get(userKey) || {};
+	return json(200, {
+		ok: true,
+		profile: {
+			userKey,
+			authType: "guest",
+			name: String(member.nick || userKey),
+			avatar,
+			url: "",
+			site: String(member.site || SITE_BY_SERVER[domain] || (domain === "matrix.0dm.cn" ? c.siteName : "")),
+			badge: String(role.a || ""),
+			badgeType: "tag",
+			isAdmin: String(role.a || "").toLowerCase() === "admin",
+			online: false,
+			status: "",
+			bio: "",
+			firstSeenAt: 0,
+			lastSeenAt: 0,
+			stats: { messageCount: 0, songRequestCount: 0, distinctTrackCount: 0 },
+			recentTracks: [],
+			topTracks: [],
+			topArtists: [],
+			recentMessages: [],
+		},
+	});
 }
 
 // ── 接口 ────────────────────────────────────────────────────────────
@@ -1512,7 +1747,16 @@ async function buildHistory(c, room, limit, base, token) {
 	// /messages 的 limit 算的是「事件数」，不是「消息数」。房间新成员加入会产生大量
 	// m.room.member，前端要 60 条消息时前面全被成员事件吃掉 → 返回空，聊天记录像凭空消失。
 	// 加 RoomEventFilter 只取消息类事件，limit 才真正对应可见的消息条数。
-	const msgFilter = JSON.stringify({ types: ["m.room.message", "m.sticker", "m.room.redaction"] });
+	const msgFilter = JSON.stringify({
+		types: [
+			"m.room.message",
+			"m.sticker",
+			"m.room.redaction",
+			"m.poll.start",
+			"m.poll.response",
+			"m.poll.end",
+		],
+	});
 	const msgP = mx(c, `/_matrix/client/v3/rooms/${enc(room.id)}/messages?dir=b&limit=${limit}&filter=${enc(msgFilter)}`, { token, signal }).catch(() => null);
 	const filter = JSON.stringify({ room: { rooms: [room.id], ephemeral: { types: ["m.receipt"] } } });
 	const snapP = mx(c, `/_matrix/client/v3/sync?timeout=0&filter=${enc(filter)}`, { token, signal }).catch(() => null);
@@ -1556,9 +1800,16 @@ async function buildHistory(c, room, limit, base, token) {
 		.sort((a, b) => a.ts - b.ts);
 	const mergedEvents = [...historyEvents, ...recent.map((x) => x.raw)];
 	const eventMap = new Map([...cached, ...mergedEvents.map((ev) => [ev.event_id, ev])]);
-	const messages = mergedEvents
+	const edits = mergedEvents.map(messageEditOf).filter(Boolean);
+	const messageEvents = mergedEvents
+		.filter((ev) => !messageEditOf(ev))
 		.map((ev) => (ev.type === "m.room.message" || ev.type === "m.sticker" ? normalize(ev, members, c, base, eventMap) : null))
-		.filter(Boolean)
+		.filter(Boolean);
+	const messages = applyMessageEdits(
+		[...messageEvents, ...collectPollMessages(mergedEvents, members, c, base)]
+			.sort((a, b) => a.ts - b.ts),
+		edits,
+	)
 		.sort((a, b) => a.ts - b.ts)
 		.slice(-limit)
 		.map((m) => ({ ...m, receipt: exactReceipt(room.id, m.id, m.sender) }));
@@ -1674,9 +1925,13 @@ async function handleSync(c, url, base, token) {
 	const reactions = collectReactions(allTimeline, members);
 	const cached = cacheRoomEvents(room.id, allTimeline);
 	const eventMap = new Map([...cached, ...allTimeline.map((ev) => [ev.event_id, ev])]);
+	const edits = allTimeline.map(messageEditOf).filter(Boolean);
 	const messages = allTimeline
+		.filter((ev) => !messageEditOf(ev))
 		.map((ev) => (ev.type === "m.room.message" || ev.type === "m.sticker" ? normalize(ev, members, c, base, eventMap) : null))
 		.filter(Boolean)
+		.concat(collectPollMessages(allTimeline, members, c, base))
+		.sort((a, b) => a.ts - b.ts)
 		.map((m) => ({ ...m, receipt: exactReceipt(room.id, m.id, m.sender), reactions: reactions.get(m.id) || [] }));
 	// reaction 更新可能指向历史消息，单独返回让前端就地合并
 	const reactionUpdates = Object.fromEntries(reactions.entries());
@@ -1691,7 +1946,16 @@ async function handleSync(c, url, base, token) {
 		.filter((id) => id !== me)
 		.map((id) => (members.get(id) || {}).nick || id)
 		.filter(Boolean);
-	return json(200, { ok: true, messages, next: data.next_batch || since || null, typing, reactions: reactionUpdates, receipts, redactions });
+	return json(200, {
+		ok: true,
+		messages,
+		edits,
+		next: data.next_batch || since || null,
+		typing,
+		reactions: reactionUpdates,
+		receipts,
+		redactions,
+	});
 }
 
 // 读取房间真实头像（m.room.avatar），统一走本站媒体代理，避免跨域 mxc://
@@ -2047,6 +2311,32 @@ async function handleThreadDetail(c, url, base) {
 	}
 }
 
+async function handleChatThreads(c, url, base) {
+	const response = await handleThreads(c, url, base);
+	const data = await response.json().catch(() => ({}));
+	let id = 0;
+	const threads = (Array.isArray(data.threads) ? data.threads : []).map((thread) => ({
+		rootUid: thread.rootUid,
+		rootMessage: chatMessageRecord(thread.root, ++id),
+		summary: thread.summary,
+	}));
+	return json(200, { ok: true, threads });
+}
+
+async function handleChatThreadDetail(c, url, base) {
+	const response = await handleThreadDetail(c, url, base);
+	const data = await response.json().catch(() => ({}));
+	if (!response.ok || !data.ok) return json(response.status, data);
+	let id = 0;
+	return json(200, {
+		ok: true,
+		room: String(data.room?.key || roomOf(c, url).key),
+		rootUid: data.rootUid,
+		rootMessage: chatMessageRecord(data.root, ++id),
+		replies: (data.messages || []).map((message) => chatMessageRecord(message, ++id)),
+	});
+}
+
 /**
  * 置顶消息（Matrix 原生 m.room.pinned_events 状态事件）。
  * 联邦事件用 /event/{id} 常常查不到（本机只存历史副本），所以翻主线历史匹配 event_id。
@@ -2146,6 +2436,169 @@ async function handleRecall(c, request, token, room) {
 	return json(200, { ok: true, id: data.event_id });
 }
 
+async function handleEdit(c, request, token, room) {
+	if (!token) return fail(401, "还没入座");
+	let body;
+	try {
+		body = await request.json();
+	} catch {
+		return fail(400, "请求格式不对");
+	}
+	const eventId = clean(body.eventId, 120);
+	const text = clean(body.content, LIMITS.text);
+	if (!isEventId(eventId) || !text) return fail(400, "消息标识或正文不对");
+	const txn = clean(body.txnId, 80) || `edit-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+	const newContent = { msgtype: "m.text", body: text };
+	const mentionIds = Array.isArray(body.mentions)
+		? [...new Set(body.mentions.filter((value) => typeof value === "string" && /^@[^\s:]+:[^\s]+$/.test(value)))].slice(0, 50)
+		: [];
+	if (mentionIds.length) newContent["m.mentions"] = { user_ids: mentionIds };
+	const content = {
+		msgtype: "m.text",
+		body: `* ${text}`,
+		"m.new_content": newContent,
+		"m.relates_to": {
+			rel_type: "m.replace",
+			event_id: eventId,
+		},
+	};
+	const res = await mx(c, `/_matrix/client/v3/rooms/${enc(room.id)}/send/m.room.message/${enc(txn)}`, {
+		token,
+		method: "PUT",
+		body: content,
+	});
+	const data = await res.json().catch(() => ({}));
+	if (!res.ok) return fail(res.status === 403 ? 403 : 502, data.error || "编辑失败");
+	return json(200, { ok: true, id: data.event_id, editedAt: Date.now() });
+}
+
+async function handlePin(c, request, token, room) {
+	if (!token) return fail(401, "还没入座");
+	let body;
+	try {
+		body = await request.json();
+	} catch {
+		return fail(400, "请求格式不对");
+	}
+	const eventId = clean(body.eventId, 120);
+	if (!isEventId(eventId)) return fail(400, "消息标识不对");
+	const current = await mxJson(c, `/_matrix/client/v3/rooms/${enc(room.id)}/state/m.room.pinned_events`, {
+		token,
+	});
+	const pinned = Array.isArray(current.data?.pinned) ? current.data.pinned.filter(isEventId) : [];
+	const next = body.unpin === true
+		? pinned.filter((id) => id !== eventId)
+		: [eventId, ...pinned.filter((id) => id !== eventId)].slice(0, 12);
+	const res = await mx(c, `/_matrix/client/v3/rooms/${enc(room.id)}/state/m.room.pinned_events/`, {
+		token,
+		method: "PUT",
+		body: { pinned: next },
+	});
+	const data = await res.json().catch(() => ({}));
+	if (!res.ok) return fail(res.status === 403 ? 403 : 502, data.error || "置顶失败");
+	pinCache.at = 0;
+	pinCache.key = "";
+	pinCache.pins = [];
+	return json(200, { ok: true, pinnedUids: next });
+}
+
+async function handleRoomAction(c, request, token, room) {
+	if (!token) return fail(401, "还没入座");
+	let body;
+	try {
+		body = await request.json();
+	} catch {
+		return fail(400, "请求格式不对");
+	}
+	const action = clean(body.action, 80);
+	if (action === "chat:set_room_avatar") {
+		const avatarUrl = clean(body.avatar, 800);
+		if (!/^https?:\/\//i.test(avatarUrl)) return fail(400, "房间头像地址不对");
+		const image = await fetch(avatarUrl, {
+			redirect: "follow",
+			signal: AbortSignal.timeout(8000),
+		});
+		const type = (image.headers.get("content-type") || "").split(";")[0].trim();
+		if (!image.ok || !/^image\/(png|jpe?g|gif|webp|avif|bmp)$/.test(type)) {
+			return fail(400, "无法读取这张房间头像");
+		}
+		const buf = await image.arrayBuffer();
+		if (buf.byteLength <= 0 || buf.byteLength > 2 * 1024 * 1024) {
+			return fail(413, "房间头像不能超过 2 MB");
+		}
+		const upload = await mx(c, "/_matrix/media/v3/upload?filename=room-avatar", {
+			token,
+			method: "POST",
+			raw: buf,
+			headers: { "Content-Type": type },
+		});
+		const uploaded = await upload.json().catch(() => ({}));
+		if (!upload.ok || !uploaded.content_uri) return fail(502, uploaded.error || "房间头像上传失败");
+		const stateRes = await mx(c, `/_matrix/client/v3/rooms/${enc(room.id)}/state/m.room.avatar/`, {
+			token,
+			method: "PUT",
+			body: { url: uploaded.content_uri },
+		});
+		const stateData = await stateRes.json().catch(() => ({}));
+		if (!stateRes.ok) return fail(stateRes.status === 403 ? 403 : 502, stateData.error || "房间头像更新失败");
+		return json(200, { ok: true, eventId: stateData.event_id || "", action });
+	}
+	const states = {
+		"chat:set_topic": {
+			type: "m.room.topic",
+			value: { topic: clean(body.topic, 160) },
+		},
+		"chat:set_room_name": {
+			type: "m.room.name",
+			value: { name: clean(body.roomName, 80) },
+		},
+		"chat:set_room_join_rule": {
+			type: "m.room.join_rules",
+			value: { join_rule: clean(body.joinRule, 32) },
+		},
+		"chat:set_room_history_visibility": {
+			type: "m.room.history_visibility",
+			value: { history_visibility: clean(body.historyVisibility, 32) },
+		},
+		"chat:set_room_guest_access": {
+			type: "m.room.guest_access",
+			value: { guest_access: clean(body.guestAccess, 16) },
+		},
+		"chat:set_room_canonical_alias": {
+			type: "m.room.canonical_alias",
+			value: {
+				alias: clean(body.canonicalAlias, 255),
+				alt_aliases: Array.isArray(body.altAliases)
+					? body.altAliases.filter((value) => typeof value === "string").map((value) => clean(value, 255)).slice(0, 20)
+					: [],
+			},
+		},
+	};
+	let state = states[action];
+	if (action === "chat:set_room_power_levels") {
+		const current = await mxJson(c, `/_matrix/client/v3/rooms/${enc(room.id)}/state/m.room.power_levels`, {
+			token,
+		});
+		const patch = body.patch && typeof body.patch === "object" ? body.patch : {};
+		state = {
+			type: "m.room.power_levels",
+			value: {
+				...(current.ok && current.data && typeof current.data === "object" ? current.data : {}),
+				...patch,
+			},
+		};
+	}
+	if (!state) return fail(400, "不支持这个房间操作");
+	const res = await mx(c, `/_matrix/client/v3/rooms/${enc(room.id)}/state/${enc(state.type)}/`, {
+		token,
+		method: "PUT",
+		body: state.value,
+	});
+	const data = await res.json().catch(() => ({}));
+	if (!res.ok) return fail(res.status === 403 ? 403 : 502, data.error || "房间设置更新失败");
+	return json(200, { ok: true, eventId: data.event_id || "", action });
+}
+
 async function handleSend(c, request, token, room) {
 	if (!token) return fail(401, "还没入座");
 	let body;
@@ -2160,8 +2613,10 @@ async function handleSend(c, request, token, room) {
 	const threadLatest = clean(body.threadLatest, 120);
 	const imageUrl = clean(body.imageUrl, 400);
 	const videoUrl = clean(body.videoUrl, 400);
+	const audioUrl = clean(body.audioUrl, 400);
+	const fileUrl = clean(body.fileUrl, 400);
 	const filename = clean(body.filename, 120);
-	if (!text && !imageUrl && !videoUrl) return fail(400, "空消息发不出去");
+	if (!text && !imageUrl && !videoUrl && !audioUrl && !fileUrl) return fail(400, "空消息发不出去");
 
 	let content;
 	if (imageUrl && body.emoticon === true) {
@@ -2194,6 +2649,22 @@ async function handleSend(c, request, token, room) {
 		const mime = String(vi.mimetype || "");
 		if (/^video\/[a-z0-9.+-]{1,40}$/i.test(mime)) info.mimetype = mime;
 		content = { msgtype: "m.video", body: text || filename || "视频", url: videoUrl };
+		if (filename) content.filename = filename;
+		if (Object.keys(info).length) content.info = info;
+	} else if (audioUrl || fileUrl) {
+		const vi = body.info && typeof body.info === "object" ? body.info : {};
+		const info = {};
+		const size = Math.round(Number(vi.size));
+		const duration = Math.round(Number(vi.duration));
+		const mime = String(vi.mimetype || "");
+		if (Number.isFinite(size) && size > 0 && size <= 512 * 1024 * 1024) info.size = size;
+		if (Number.isFinite(duration) && duration > 0 && duration <= 24 * 60 * 60 * 1000) info.duration = duration;
+		if (/^(audio|video|application|text)\/[a-z0-9.+-]{1,80}$/i.test(mime)) info.mimetype = mime;
+		content = {
+			msgtype: audioUrl ? "m.audio" : "m.file",
+			body: text || filename || (audioUrl ? "音频" : "文件"),
+			url: audioUrl || fileUrl,
+		};
 		if (filename) content.filename = filename;
 		if (Object.keys(info).length) content.info = info;
 	} else {
@@ -2241,17 +2712,19 @@ async function handleSend(c, request, token, room) {
 }
 
 // 图片/表情/视频上传：先存到 Matrix media，再由前端发 m.image / m.video
-async function handleUpload(c, request, token) {
+async function handleUpload(c, request, token, url) {
 	if (!token) return fail(401, "还没入座");
 	const type = (request.headers.get("content-type") || "image/png").split(";")[0].trim();
 	const isImage = /^image\/(png|jpe?g|gif|webp|avif|bmp)$/.test(type);
 	const isVideo = /^video\/(mp4|webm|quicktime|ogg)$/.test(type);
-	if (!isImage && !isVideo) return fail(400, "只支持图片和视频");
+	const isAudio = /^audio\/[a-z0-9.+-]{1,40}$/i.test(type);
+	const isFile = /^(application|text)\/[a-z0-9.+-]{1,80}$/i.test(type);
+	if (!isImage && !isVideo && !isAudio && !isFile) return fail(400, "不支持这个文件类型");
 	// 家里那条上行带宽撑不住更大的文件，也别把 homeserver 的 media 仓库塞爆。
-	const cap = isVideo ? 48 * 1024 * 1024 : 8 * 1024 * 1024;
+	const cap = isImage ? 8 * 1024 * 1024 : 48 * 1024 * 1024;
 	const buf = await request.arrayBuffer();
-	if (buf.byteLength > cap) return fail(413, isVideo ? "视频最大 48 MB" : "图片最大 8 MB");
-	const name = type.replace("/", ".");
+	if (buf.byteLength > cap) return fail(413, isImage ? "图片最大 8 MB" : "文件最大 48 MB");
+	const name = clean(url?.searchParams.get("name"), 120) || type.replace("/", ".");
 	const res = await mx(c, `/_matrix/media/v3/upload?filename=${enc(name)}`, {
 		token,
 		method: "POST",
@@ -2260,7 +2733,13 @@ async function handleUpload(c, request, token) {
 	});
 	const data = await res.json().catch(() => ({}));
 	if (!res.ok) return fail(502, data.error || "上传失败");
-	return json(200, { ok: true, url: data.content_uri });
+	return json(200, {
+		ok: true,
+		url: data.content_uri,
+		name,
+		size: buf.byteLength,
+		type: isImage ? "image" : isVideo ? "video" : isAudio ? "audio" : "file",
+	});
 }
 
 // typing 上报：Matrix 的 typing 是短时状态，前端定时续期
@@ -2333,6 +2812,111 @@ async function handleReaction(c, request, token, room) {
 	const data = await res.json().catch(() => ({}));
 	if (!res.ok) return fail(502, data.error || "回应失败");
 	return json(200, { ok: true, id: data.event_id });
+}
+
+async function handlePollCreate(c, request, token, room) {
+	if (!token) return fail(401, "还没入座");
+	let body;
+	try {
+		body = await request.json();
+	} catch {
+		return fail(400, "请求格式不对");
+	}
+	const question = clean(body.question, 160);
+	const answers = Array.isArray(body.answers)
+		? body.answers
+				.map((answer, index) => ({
+					id: `answer-${index + 1}-${Math.random().toString(36).slice(2, 7)}`,
+					"m.text": clean(answer, 120),
+				}))
+				.filter((answer) => answer["m.text"])
+				.slice(0, 20)
+		: [];
+	if (!question || answers.length < 2) return fail(400, "投票至少需要问题和两个选项");
+	const maxSelections = Math.min(answers.length, Math.max(1, Number(body.maxSelections) || 1));
+	const txn = `poll-create-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+	const content = {
+		question: { "m.text": question },
+		answers,
+		kind: "m.disclosed",
+		max_selections: maxSelections,
+	};
+	const res = await mx(c, `/_matrix/client/v3/rooms/${enc(room.id)}/send/m.poll.start/${enc(txn)}`, {
+		token,
+		method: "PUT",
+		body: content,
+	});
+	const data = await res.json().catch(() => ({}));
+	if (!res.ok) return fail(res.status === 403 ? 403 : 502, data.error || "投票创建失败");
+	return json(200, {
+		ok: true,
+		id: data.event_id,
+		ts: Date.now(),
+		question,
+		answers: answers.map((answer) => ({ id: answer.id, text: answer["m.text"] })),
+		maxSelections,
+	});
+}
+
+async function handlePollVote(c, request, token, room) {
+	if (!token) return fail(401, "还没入座");
+	let body;
+	try {
+		body = await request.json();
+	} catch {
+		return fail(400, "请求格式不对");
+	}
+	const pollUid = clean(body.pollUid, 120);
+	const answerId = clean(body.answerId, 120);
+	if (!isEventId(pollUid) || !answerId) return fail(400, "投票参数不对");
+	const start = await mxJson(c, `/_matrix/client/v3/rooms/${enc(room.id)}/event/${enc(pollUid)}`, {
+		token,
+	});
+	const allowed = Array.isArray(start.data?.content?.answers)
+		? new Set(start.data.content.answers.map((answer) => String(answer?.id || "")))
+		: new Set();
+	if (!start.ok || !allowed.has(answerId)) return fail(404, "这个投票选项已经不存在");
+	const txn = `poll-vote-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+	const res = await mx(c, `/_matrix/client/v3/rooms/${enc(room.id)}/send/m.poll.response/${enc(txn)}`, {
+		token,
+		method: "PUT",
+		body: {
+			"m.relates_to": {
+				rel_type: "m.reference",
+				event_id: pollUid,
+			},
+			answers: [answerId],
+		},
+	});
+	const data = await res.json().catch(() => ({}));
+	if (!res.ok) return fail(res.status === 403 ? 403 : 502, data.error || "投票失败");
+	return json(200, { ok: true, id: data.event_id, pollUid, answerId });
+}
+
+async function handlePollEnd(c, request, token, room) {
+	if (!token) return fail(401, "还没入座");
+	let body;
+	try {
+		body = await request.json();
+	} catch {
+		return fail(400, "请求格式不对");
+	}
+	const pollUid = clean(body.pollUid, 120);
+	if (!isEventId(pollUid)) return fail(400, "投票标识不对");
+	const txn = `poll-end-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+	const res = await mx(c, `/_matrix/client/v3/rooms/${enc(room.id)}/send/m.poll.end/${enc(txn)}`, {
+		token,
+		method: "PUT",
+		body: {
+			"m.relates_to": {
+				rel_type: "m.reference",
+				event_id: pollUid,
+			},
+		},
+	});
+	const data = await res.json().catch(() => ({}));
+	if (!res.ok) return fail(res.status === 403 ? 403 : 502, data.error || "结束投票失败");
+	return json(200, { ok: true, id: data.event_id, pollUid });
 }
 
 async function handleMedia(c, request, url) {
@@ -3395,6 +3979,20 @@ export async function handleRequest(request, env = {}) {
 			out = await handleThreads(c, url, base);
 		} else if (path === "/api/thread" && request.method === "GET") {
 			out = await handleThreadDetail(c, url, base);
+		} else if (path === "/api/chat/threads" && request.method === "GET") {
+			out = await handleChatThreads(c, url, base);
+		} else if (path === "/api/chat/thread" && request.method === "GET") {
+			out = await handleChatThreadDetail(c, url, base);
+		} else if (path === "/api/message/source" && request.method === "GET") {
+			out = await handleMessageSource(c, url);
+		} else if (path === "/api/rooms/member" && request.method === "GET") {
+			out = await handleMemberDetail(c, url, base);
+		} else if (path === "/api/rooms/member/tracks" && request.method === "GET") {
+			out = json(200, { ok: true, items: [], hasMore: false, nextBeforeId: 0 });
+		} else if (path === "/api/rooms/member/badges" && request.method === "POST") {
+			out = fail(501, "当前桥接尚未开放头衔编辑");
+		} else if (path === "/api/interconnect/sites" && request.method === "GET") {
+			out = json(200, { ok: true, sites: [] });
 		} else if (path === "/api/history" && request.method === "GET") {
 			out = await handleHistory(c, url, base, visitorToken || c.bridgeToken);
 		} else if (path === "/api/search" && request.method === "POST") {
@@ -3410,11 +4008,17 @@ export async function handleRequest(request, env = {}) {
 			out = await handleMedia(c, request, url);
 		} else if (path === "/api/recall" && request.method === "POST") {
 			out = await handleRecall(c, request, visitorToken, roomOf(c, url));
+		} else if (path === "/api/edit" && request.method === "POST") {
+			out = await handleEdit(c, request, visitorToken, roomOf(c, url));
+		} else if (path === "/api/pin" && request.method === "POST") {
+			out = await handlePin(c, request, visitorToken, roomOf(c, url));
+		} else if (path === "/api/room/action" && request.method === "POST") {
+			out = await handleRoomAction(c, request, visitorToken, roomOf(c, url));
 		} else if (path === "/api/send" && request.method === "POST") {
 			const denied = await rateCheck(env, ip, "send");
 			out = denied ? fail(429, denied) : await handleSend(c, request, visitorToken, roomOf(c, url));
-		} else if (path === "/api/upload" && request.method === "POST") {
-			out = await handleUpload(c, request, visitorToken);
+		} else if ((path === "/api/upload" || path === "/api/avatar/upload") && request.method === "POST") {
+			out = await handleUpload(c, request, visitorToken, url);
 		} else if (path === "/api/typing" && request.method === "POST") {
 			out = await handleTyping(c, request, visitorToken, roomOf(c, url));
 		} else if (path === "/api/receipt" && request.method === "POST") {
@@ -3422,6 +4026,12 @@ export async function handleRequest(request, env = {}) {
 			out = denied ? fail(429, denied) : await handleReceipt(c, request, visitorToken, roomOf(c, url));
 		} else if (path === "/api/reaction" && request.method === "POST") {
 			out = await handleReaction(c, request, visitorToken, roomOf(c, url));
+		} else if (path === "/api/poll/create" && request.method === "POST") {
+			out = await handlePollCreate(c, request, visitorToken, roomOf(c, url));
+		} else if (path === "/api/poll/vote" && request.method === "POST") {
+			out = await handlePollVote(c, request, visitorToken, roomOf(c, url));
+		} else if (path === "/api/poll/end" && request.method === "POST") {
+			out = await handlePollEnd(c, request, visitorToken, roomOf(c, url));
 		} else if (path === "/api/profile" && (request.method === "GET" || request.method === "POST")) {
 			out = await handleProfile(c, request, visitorToken);
 		} else if (path === "/api/juke/events" && request.method === "GET") {

@@ -7,6 +7,8 @@ import { MusicManager } from "./music/music-manager.mjs";
 import { MusicRegistry } from "./music/registry.mjs";
 import { QQMusicProvider } from "./music/qq-music.mjs";
 import { KugouMusicProvider, NeteaseMusicProvider, YoutubeMusicProvider } from "./music/catalog-providers.mjs";
+import { createMusicCardResolver } from "./music/music-card.mjs";
+import { handleSharedAudioRequest, startSharedAudioCleanup } from "./music/shared-audio.mjs";
 import { handleStreamProxyRequest, maintainAudioCache } from "./music/stream-cache.mjs";
 import { verifyStreamProxyToken } from "./music/stream-signer.mjs";
 
@@ -96,6 +98,8 @@ const providers = [
 	new YoutubeMusicProvider(),
 ];
 const registry = new MusicRegistry(providers, { matchStore });
+const resolveMusicCard = createMusicCardResolver(registry, SERVER_ORIGIN, SIGN_SECRET);
+startSharedAudioCleanup();
 
 const clients = new Set();
 const managers = new Map();
@@ -635,10 +639,33 @@ export async function handleJukeHttp(req, res, url, body) {
 			await handleStreamProxyRequest(req, res, new URL(verified.url), verified.referer, verified.mimeType, verified.trackKey);
 			return;
 		}
+		if (url.pathname.startsWith("/api/music/shared/")) {
+			await handleSharedAudioRequest(req, res, url.pathname);
+			return;
+		}
 		const roomId = roomOf(url, "chat");
 		if (url.pathname === "/api/music/history") return json(res, 200, handleHistory(roomId, url));
 		const parsedBody = body?.length ? JSON.parse(Buffer.from(body).toString("utf8")) : {};
 		const user = requestUser(req, parsedBody);
+		if (
+			method === "POST" &&
+			(url.pathname === "/api/music/share" || url.pathname === "/api/music/preview")
+		) {
+			const share = url.pathname === "/api/music/share";
+			if (share && !user?.userKey) {
+				return json(res, 401, { ok: false, error: "先在茶室入座，再分享歌曲" });
+			}
+			try {
+				const result = await resolveMusicCard(parsedBody?.track, share);
+				return json(res, 200, { ok: true, ...result });
+			} catch (error) {
+				return json(res, Number(error.status) || 503, {
+					ok: false,
+					code: error.code || "SOURCE_TEMPORARY",
+					error: error.status ? error.message : "暂时没能准备好音频，请稍后重试",
+				});
+			}
+		}
 		if (url.pathname.startsWith("/api/playlists")) {
 			return json(res, 200, handlePlaylists(roomId, url, user, parsedBody, method));
 		}

@@ -1,7 +1,8 @@
+import { writeMusicTrace } from './trace-output.mjs';
 import { createHash } from 'node:crypto';
 import { signStreamProxyUrl, verifyStreamProxyToken } from './stream-signer.mjs';
 import { probeAudio } from './audio-source.mjs';
-import { hasCachedAudio } from './stream-cache.mjs';
+import { hasCachedAudio, openCompletedTrack } from './stream-cache.mjs';
 import { isMusicSourceId, normalizeIsrc, normalizeMusicTrack } from './music-input.mjs';
 import { lookupPreferredProviders } from './provider-routing.mjs';
 
@@ -118,6 +119,22 @@ function closeSpelling(a, b) {
 
 function splitArtists(value) {
   return String(value ?? '').normalize('NFKC').split(ARTIST_SEPARATOR).map(name => name.trim()).filter(Boolean);
+}
+
+function lookupErrorKind(error) {
+  const message = String(error?.message || '');
+  if (error?.isRiskControl) return 'rate_limited';
+  if (/timeout|timed out|超时|budget exhausted/i.test(message)) return 'timeout';
+  if (/untrusted audio host/i.test(message)) return 'untrusted_audio_host';
+  return message.match(/HTTP [45]\d\d/i)?.[0] || 'upstream_error';
+}
+
+function catalogProvider(platform) {
+  const aliases = { qqmusic: 'qq', tencent: 'qq', '163': 'netease', cloudmusic: 'netease',
+    kg: 'kugou', ytmusic: 'youtube', youtubemusic: 'youtube', yt: 'youtube' };
+  const id = String(platform || '').trim().toLowerCase();
+  return ['qq', 'netease', 'youtube', 'kugou'].includes(id) ? id
+    : Object.hasOwn(aliases, id) ? aliases[id] : null;
 }
 
 function recordingMetadata(track) {
@@ -351,12 +368,10 @@ export class MusicRegistry {
       return this.providers.get(route.id).search(keyword, limit, page);
     }
     let failure;
-    let answered = false;
     for (const [id, provider] of this.providers) {
       let first;
       try {
         first = await provider.search(keyword, limit, 1);
-        answered = true;
       } catch (error) {
         failure = error;
         continue;
@@ -366,7 +381,7 @@ export class MusicRegistry {
       this.searchRoutes.set(key, { id, expiresAt: Date.now() + 15 * 60_000 });
       return page === 1 ? first : provider.search(keyword, limit, page);
     }
-    if (failure && !answered) throw failure;
+    if (failure) throw failure;
     return { tracks: [], hasMore: false };
   }
 
@@ -389,7 +404,7 @@ export class MusicRegistry {
   async resolvePlaylistTrack(item) {
     if (!item || typeof item !== 'object') return null;
     const native = normalizeMusicTrack({
-      ...item, provider: item.sourcePlatform || item.provider, sourceId: item.sourceTrackId || item.sourceId
+      ...item, provider: catalogProvider(item.sourcePlatform || item.provider) || item.provider, sourceId: item.sourceTrackId || item.sourceId
     });
     if (native && this.providers.has(native.provider)) return native;
     const existing = normalizeMusicTrack(item.matchedTrack);
@@ -474,23 +489,14 @@ export class MusicRegistry {
 
   providerOrder(item, preferredTrack) {
     const rawPlatform = String(item?.sourcePlatform || item?.provider || '').trim().toLowerCase();
-    let platformProvider = null;
-    if (['qq', 'qqmusic', 'tencent'].includes(rawPlatform)) {
-      platformProvider = 'qq';
-    } else if (['netease', '163', 'cloudmusic'].includes(rawPlatform)) {
-      platformProvider = 'netease';
-    } else if (['kugou', 'kg'].includes(rawPlatform)) {
-      platformProvider = 'kugou';
-    } else if (['youtube', 'ytmusic', 'youtubemusic', 'yt'].includes(rawPlatform)) {
-      platformProvider = 'youtube';
-    }
+    const platformProvider = catalogProvider(rawPlatform);
 
     const isOverseasCatalog = ['applemusic', 'apple_music', 'apple', 'itunes', 'spotify'].includes(rawPlatform);
 
     let priorityOrder;
     if (isOverseasCatalog) {
-      // Apple Music and Spotify default to YouTube Music, then fallback to domestic (qq, netease, kugou)
-      priorityOrder = ['youtube', 'qq', 'netease', 'kugou'];
+      // Imported catalogs have no native audio provider.
+      priorityOrder = ['qq', 'netease', 'youtube', 'kugou'];
     } else if (platformProvider) {
       // Prioritize the native platform of the playlist/track, then others
       const rest = ['qq', 'netease', 'kugou', 'youtube'].filter(id => id !== platformProvider);
@@ -537,14 +543,47 @@ export class MusicRegistry {
   async resolveRotationTrack(item, resolve, options = {}) {
     const ordered = this.providerOrder(item, options.preferredTrack);
     const budgetMs = options.budgetMs ?? (options.alternatives ? (ordered.length > 1 && !options.exactOnly ? 6500 : 10_500) : 2800);
-    if (!ordered.length) return { temporaryFailure: false };
+    if (!ordered.length) return { temporaryFailure: true };
     const deadline = Date.now() + budgetMs;
-    const lookup = (id, signal) => this.resolveProviderRecording(item, resolve, id, {
-      ...options, alternatives: options.alternatives || options.autoSelectAlternative, deadline, signal
-    });
-    const result = ordered.length === 1
-      ? await lookup(ordered[0])
-      : await lookupPreferredProviders(ordered, lookup, budgetMs, options.autoSelectAlternative ? Infinity : 3);
+    const domesticDeadline = Date.now() + 10_500;
+    const attempts = {};
+    const lookup = async (id, signal, downloadGate) => {
+      const attempt = attempts[id] = { status: 'pending' };
+      const started = performance.now();
+      try {
+        const answer = await this.resolveProviderRecording(item, resolve, id, {
+          ...options, alternatives: options.alternatives || options.autoSelectAlternative,
+          deadline: id === 'youtube' ? deadline : Math.min(deadline, domesticDeadline), signal, downloadGate,
+          diagnostic: attempt
+        });
+        attempt.status = answer.playable ? 'playable' : answer.limited ? 'limited'
+          : answer.temporaryFailure ? 'temporary' : 'no_verified_recording';
+        return answer;
+      } catch (error) {
+        attempt.status = 'temporary';
+        attempt.error = lookupErrorKind(error);
+        throw error;
+      } finally {
+        attempt.elapsedMs = Math.round(performance.now() - started);
+      }
+    };
+    const slow = options.room && options.requestId ? setTimeout(() => {
+      writeMusicTrace('[MusicResolution]', { at: new Date().toISOString(), room: options.room,
+        action: options.action, requestId: options.requestId, stage: 'still_resolving',
+        elapsedMs: Date.now() - (deadline - budgetMs), attempts });
+    }, 3000) : undefined;
+    let result;
+    try {
+      result = await lookupPreferredProviders(ordered, lookup, budgetMs, options.autoSelectAlternative ? Infinity : 3);
+    } finally {
+      clearTimeout(slow);
+    }
+    if (options.room) writeMusicTrace('[MusicResolution]', { at: new Date().toISOString(),
+      room: options.room, action: options.action, requestId: options.requestId, title: String(item.title || '').slice(0, 240),
+      artist: String(item.artist || '').slice(0, 160), platform: item.sourcePlatform || item.provider,
+      sourceId: String(item.sourceTrackId || item.sourceId || '').slice(0, 100), order: ordered,
+      elapsedMs: Date.now() - (deadline - budgetMs), attempts, verified: result.playable?.id || null,
+      channel: result.playable?.audioSource?.channel, failures: result.failures });
     if (result.verifiedMatch) {
       const track = normalizeMusicTrack(result.playable);
       if (track) this.saveMatch(this.matchStorageKey(item, track.provider), track, STORED_MATCH_TTL_MS);
@@ -571,23 +610,25 @@ export class MusicRegistry {
   }
 
   async resolveProviderRecording(item, resolve, providerId, {
-    alternatives = false, autoSelectAlternative = false, exactOnly = false, exclude = () => false, budgetMs, preferredTrack, random = false, deadline, signal
+    alternatives = false, autoSelectAlternative = false, exactOnly = false, exclude = () => false, budgetMs, preferredTrack, random = false, deadline, signal, downloadGate, diagnostic
   }) {
     const platform = item.sourcePlatform || item.provider;
     const sourceId = item.sourceTrackId || item.sourceId ||
       (item.id?.startsWith('qq:') ? item.id.slice(3) : '');
-    const provider = platform === 'qqmusic' ? 'qq' : platform || (item.id?.startsWith('qq:') ? 'qq' : '');
+    const provider = catalogProvider(platform) || platform || (item.id?.startsWith('qq:') ? 'qq' : '');
     const direct = provider === providerId && sourceId
       ? normalizeMusicTrack({ ...item, id: provider + ':' + sourceId, provider, sourceId })
       : null;
     const seen = new Set();
     let temporaryFailure = false;
     let lastFailureDetail = '';
+    let limited = false;
     const uncertainSources = new Set();
     const bounded = async (operation, maxMs, stage) => {
       const started = performance.now();
       const remaining = Math.min(maxMs, deadline - Date.now());
       if (remaining <= 0 || signal?.aborted) throw new Error('Music lookup budget exhausted');
+      if (diagnostic && stage) diagnostic.lastStage = stage;
       let timer;
       try {
         return await Promise.race([
@@ -606,11 +647,17 @@ export class MusicRegistry {
       if (!track || exclude(track) || seen.has(track.id)) return null;
       seen.add(track.id);
       try {
-        return await bounded(() => resolve(track), maxMs, 'audio');
+        if (downloadGate && !this.resolved.get(track.id)?.source) {
+          await downloadGate;
+        }
+        if (diagnostic) diagnostic.audioChecks = (diagnostic.audioChecks || 0) + 1;
+        return await bounded(() => resolve(track), providerId === 'youtube' && exactOnly ? 36_000 : maxMs, 'audio');
       } catch (err) {
         temporaryFailure = true;
         uncertainSources.add(track.id);
+        limited ||= Boolean(err?.isRiskControl);
         lastFailureDetail = err?.message || '音源检查超时';
+        if (diagnostic) diagnostic.audioError = lookupErrorKind(err);
         return null;
       }
     };
@@ -628,10 +675,13 @@ export class MusicRegistry {
       if (!keyword.trim()) return [];
       try {
         const result = await bounded(() => this.search(keyword, providerId === 'kugou' ? 20 : 15, providerId), budgetMs ? 2500 : 4000, 'catalog');
+        if (diagnostic) diagnostic.catalogHits = (diagnostic.catalogHits || 0) + (result.tracks?.length || 0);
         return result.tracks || [];
       } catch (err) {
         temporaryFailure = true;
+        limited ||= Boolean(err?.isRiskControl);
         lastFailureDetail = err?.message || '搜索上游响应超时';
+        if (diagnostic) diagnostic.searchError = lookupErrorKind(err);
         return [];
       }
     };
@@ -723,7 +773,10 @@ export class MusicRegistry {
       if (playable) return remember(playable);
     }
 
-    const titleResults = alternatives && titleAndArtists !== searchTitle ? await search(searchTitle) : [];
+    const shortTitle = searchTitle.split(/\s+[-–—]\s+/u)[0];
+    const fallbackTitle = shortTitle !== searchTitle && matchingTitle(original, recordingMetadata({ title: shortTitle }))
+      ? shortTitle : searchTitle;
+    const titleResults = alternatives && titleAndArtists !== fallbackTitle ? await search(fallbackTitle) : [];
     const ranked = titleResults.length ? await rank([...primary, ...titleResults]) : primaryRanked;
     const recordings = ranked.filter(option => option.confidence > 0).sort(preferRecording);
     const checkedRecordings = (await Promise.all(recordings.slice(0, MAX_SOURCE_CHECKS).map(async option => {
@@ -735,7 +788,9 @@ export class MusicRegistry {
       !recordings.some(option => uncertainSources.has(option.track.id));
     const choice = clearMatch(checkedRecordings, completeCheck);
     if (choice) return remember(choice.track);
-    if (exactOnly || !alternatives || random) return { temporaryFailure, error: lastFailureDetail };
+    if (exactOnly || !alternatives || random) return {
+      temporaryFailure: temporaryFailure || recordings.length > MAX_SOURCE_CHECKS, limited, error: lastFailureDetail
+    };
 
     const remaining = ranked
       .filter(option => option.relation && !seen.has(option.track.id) &&
@@ -753,7 +808,7 @@ export class MusicRegistry {
       alternatives: [...distinctRecordings.map(({ track, relation }) => ({ track, relation })), ...checked.filter(Boolean)]
         .slice(0, autoSelectAlternative ? Infinity : 3),
       temporaryFailure,
-      error: lastFailureDetail
+      limited, error: lastFailureDetail
     };
   }
 
@@ -762,12 +817,27 @@ export class MusicRegistry {
     const id = track.sourceId;
     if (!provider || !isMusicSourceId(track.provider, id)) return null;
     const key = provider.id + ':' + id;
+    const cached = await openCompletedTrack(key + ':128');
+    if (cached) {
+      await cached.file.close();
+      const proxyUrl = signStreamProxyUrl(origin, '', signSecret, '', cached.type, key + ':128');
+      return { ...track, id: key, streamUrl: proxyUrl, proxyUrl, directUrl: '',
+        audioSource: { checked: true, channel: 'cache', mimeType: cached.type },
+        lrcUrl: origin.replace(/\/+$/, '') + '/api/music/lyric?provider=' + provider.id + '&id=' + encodeURIComponent(id) };
+    }
     let resolved = fresh ? null : this.resolved.get(key);
+    if (provider.id === 'youtube' && resolved?.source?.url?.startsWith('https://www.youtube.com/watch?')) {
+      resolved = null; // The downloaded file was evicted. A watch page is not a media URL.
+    }
     if (!resolved || resolved.expiresAt <= Date.now()) {
       let pending = this.resolving.get(key);
       if (!pending) {
         if (this.resolving.size >= 16) throw new Error('Music source resolution is busy');
-        pending = provider.resolveStream(id).then(source => {
+        let timeout;
+        const deadline = new Promise((_, reject) => {
+          timeout = setTimeout(() => reject(new Error('音源请求超时')), provider.id === 'youtube' ? 38_000 : 14_000);
+        });
+        pending = Promise.race([Promise.resolve().then(() => provider.resolveStream(id)), deadline]).then(source => {
           if (this.resolved.size >= 256) this.resolved.delete(this.resolved.keys().next().value);
           const result = {
             source,
@@ -777,7 +847,10 @@ export class MusicRegistry {
           };
           this.resolved.set(key, result);
           return result;
-        }).finally(() => this.resolving.delete(key));
+        }).finally(() => {
+          clearTimeout(timeout);
+          this.resolving.delete(key);
+        });
         this.resolving.set(key, pending);
       }
       resolved = await pending;
@@ -789,7 +862,8 @@ export class MusicRegistry {
       : provider.id === 'kugou' ? 'https://www.kugou.com/'
       : provider.id === 'youtube' ? 'https://www.youtube.com/'
       : 'https://y.qq.com/';
-    const proxyUrl = signStreamProxyUrl(base, source.url, signSecret, referer, source.mimeType, key + ':128');
+    const diskOnly = provider.id === 'youtube' && source.url.startsWith('https://www.youtube.com/watch?');
+    const proxyUrl = signStreamProxyUrl(base, diskOnly ? '' : source.url, signSecret, referer, source.mimeType, key + ':128');
     const directUrl = provider.id === 'qq' && typeof source.url === 'string' && source.url.startsWith('http')
       ? source.url.replace(/^http:\/\//i, 'https://')
       : '';

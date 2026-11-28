@@ -1,132 +1,185 @@
 ---
 import ChatApp from "@/components/chat/ChatApp.svelte";
+import type { ChatMusicTrack } from "@/components/chat/musicTypes";
+import { chatConfig, commentConfig, profileConfig, siteConfig } from "@/config";
 import MainGridLayout from "@/layouts/MainGridLayout.astro";
+
 import "@/styles/pages/chat.css";
 
-// 茶室暂时下线：访问 /chat/ 一律回首页，聊天代码和配置原样保留。
-return Astro.redirect("/");
-
 const title = "聊天室";
-const description = "一个连着 Matrix 公共大厅的聊天室，消息会同步到已接入的友站。";
+const description = "实时聊天室";
 
-// 生产后端跑在 fnOS 的 tea-bridge 容器里，由 Lucky 反向代理到这个域名。
-const CHAT_API = "https://tea.0dm.cn";
-const WALINE_SERVER = "https://waline.0dm.cn";
-
-const rooms = [
-	{
-		id: "lobby",
-		name: "互联茶室",
-		subtitle: "和其他站点的朋友一起聊天",
-		avatar: "/assets/images/room-lobby.webp",
-	},
-	{
-		id: "chat",
-		name: "闲聊",
-		subtitle: "随便聊聊日常与折腾",
-		avatar: "/assets/images/room-chat.webp",
-	},
-];
-
-const interconnectSites = [
-	{
-		name: "折腾进行时",
-		siteUrl: "https://www.9ll.uk",
-		url: "https://www.9ll.uk/chat/",
-		owner: "HY",
-		avatar: "/assets/images/kirino.webp",
-		desc: "生命不息，折腾不止",
-		badge: "折腾进行时",
-		isSelf: true,
-	},
-	{
-		name: "冷汐的杂货铺",
-		siteUrl: "https://lengxiqwq.com",
-		url: "https://lengxiqwq.com/chat/",
-		homeserver: "matrix.lengxiqwq.com",
-		owner: "冷汐OωO",
-		avatar: "https://lengxiqwq.com/assets/images/avatar.webp",
-		desc: "你好谢谢小笼包再见",
-		badge: "杂货铺",
-	},
-	{
-		name: "朝朝听雨",
-		siteUrl: "https://rainzt.cn",
-		url: "https://rainzt.cn/chat/",
-		homeserver: "matrix.rainzt.cn",
-		owner: "朝朝听雨",
-		avatar: "https://rainzt.cn/zzty.png",
-		desc: "物物而不物于物，念念而不念于念",
-		badge: "听雨茶室",
-	},
-	{
-		name: "Detached",
-		siteUrl: "https://detached.online",
-		url: "https://detached.online/chat/",
-		owner: "Detached",
-		avatar: "https://detached.online/favicon.ico",
-		desc: "总能看见不完美，所以一直追求完美，从修好每一处细节做起",
-	},
-	{
-		name: "AIOVTUE-雪",
-		siteUrl: "https://daily.yybb.us",
-		url: "https://daily.yybb.us/chat/",
-		homeserver: "matrix.rainzt.cn",
-		owner: "AIOVTUE-雪",
-		avatar: "https://daily.yybb.us/owo/snow/snow-03.webp",
-		desc: "雨滴会记录生命中的每一个瞬间",
-	},
-	{
-		name: "Somoe",
-		siteUrl: "https://somoe.xyz",
-		url: "https://somoe.xyz/chat",
-		owner: "Somoe",
-		avatar: "https://somoe.xyz/qiumonster.webp",
-		desc: "在文字的深海里，拾贝而行",
-	},
-	{
-		name: "昭鸢笺",
-		siteUrl: "https://blog.mibase.top",
-		url: "https://blog.mibase.top/chat/",
-		owner: "Mi",
-		avatar: "https://blog.mibase.top/icon-192.png",
-		desc: "鸢起云间，一纸藏闲",
-	},
-];
-
+// 暂不注入站点默认曲库，待后续导入歌单后再配置默认电台列表。
+const musicTracks: ChatMusicTrack[] = [];
+const initialVolume = 0.8;
+const walineServerUrl = commentConfig.waline?.serverURL ?? "";
+const chatServerOrigin = (() => {
+	try {
+		return chatConfig.serverURL ? new URL(chatConfig.serverURL).origin : "";
+	} catch {
+		return "";
+	}
+})();
 const stickerPackUrls = ["/assets/stickers/qq", "/assets/stickers/miku"];
+const siteHue = siteConfig.themeColor.hue;
 ---
 
-<MainGridLayout title={title} description={description} heading={title}>
-	<script is:inline slot="head" data-swup-ignore-script define:vars={{ chatWallpapers: null }}>
+<MainGridLayout title={title} description={description}>
+	{chatServerOrigin && <link slot="head" rel="dns-prefetch" href={chatServerOrigin} />}
+	{chatServerOrigin && <link slot="head" rel="preconnect" href={chatServerOrigin} crossorigin />}
+	<script
+		is:inline
+		slot="head"
+		data-swup-ignore-script
+		define:vars={{ chatWallpapers: chatConfig.wallpapers ?? null, siteHue, isChatDevEnv: import.meta.env.DEV }}
+	>
 		(function () {
 			if (window.swup) return;
 			var root = document.documentElement;
 			root.setAttribute("data-chat-page", "true");
-			if (/iPhone|iPod/.test(navigator.userAgent)) {
+			var isIPhone = /iPhone|iPod/.test(navigator.userAgent);
+			if (isIPhone) {
 				root.setAttribute("data-is-iphone", "true");
 			}
-			root.setAttribute("data-chat-bg", "wallpaper");
-			root.setAttribute("data-chat-density", "comfortable");
-			root.setAttribute("data-chat-font-size", "md");
-			root.style.setProperty("--chat-hue", "175");
-			root.style.setProperty("--hue", "175");
+			try {
+				var wpCfg =
+					chatWallpapers && typeof chatWallpapers === "object"
+						? chatWallpapers
+						: { defaultOpacity: 0.42, defaults: {}, items: [] };
+				var wpItems = Array.isArray(wpCfg.items) ? wpCfg.items : [];
+				var chatHue = Number.isFinite(siteHue) ? Math.round(siteHue) : 65;
+				var chatBg = "wallpaper";
+				var chatDensity = "comfortable";
+				var chatFontSize = "md";
+				var selectedMap = Object.assign(
+					{ left: "", center: "", right: "", input: "" },
+					wpCfg.defaults || {},
+				);
+				var devOverrides = null;
+				var raw = localStorage.getItem("fireflyChatAppearance");
+				if (raw) {
+					var prefs = JSON.parse(raw);
+					if (typeof prefs.chatHue === "number" && isFinite(prefs.chatHue)) {
+						chatHue = Math.min(360, Math.max(0, Math.round(prefs.chatHue)));
+					}
+					if (
+						prefs.chatBgStyle === "wallpaper" ||
+						prefs.chatBgStyle === "solid" ||
+						prefs.chatBgStyle === "dots" ||
+						prefs.chatBgStyle === "glow"
+					) {
+						chatBg = prefs.chatBgStyle;
+					} else if (prefs.chatWallpaperEnabled === false) {
+						chatBg = "solid";
+					}
+					if (prefs.chatDensity === "compact") chatDensity = "compact";
+					if (prefs.chatFontSize === "sm" || prefs.chatFontSize === "lg") {
+						chatFontSize = prefs.chatFontSize;
+					}
+					if (prefs.selectedWallpapers && typeof prefs.selectedWallpapers === "object") {
+						["left", "center", "right", "input"].forEach(function (slot) {
+							var candidate = prefs.selectedWallpapers[slot];
+							if (candidate === "") {
+								selectedMap[slot] = "";
+							} else if (
+								typeof candidate === "string" &&
+								wpItems.some(function (item) {
+									return item.id === candidate && item.slot === slot;
+								})
+							) {
+								selectedMap[slot] = candidate;
+							}
+						});
+					}
+					if (
+						isChatDevEnv &&
+						prefs.devItemTransforms &&
+						typeof prefs.devItemTransforms === "object"
+					) {
+						devOverrides = prefs.devItemTransforms;
+					}
+				}
+				root.removeAttribute("data-chat-scheme");
+				root.removeAttribute("data-chat-wallpaper");
+				root.style.removeProperty("--chat-bg-dim");
+				root.style.removeProperty("--chat-bg-blur");
+				root.style.removeProperty("--chat-bg-opacity");
+				root.setAttribute("data-chat-bg", chatBg);
+				root.setAttribute("data-chat-density", chatDensity);
+				root.setAttribute("data-chat-font-size", chatFontSize);
+				root.setAttribute("data-chat-custom-hue", "true");
+				["left", "center", "right", "input"].forEach(function (slot) {
+					var itemId = selectedMap[slot] || "";
+					var baseItem =
+						wpItems.find(function (item) {
+							return item.id === itemId && item.slot === slot;
+						}) || null;
+					var override =
+						isChatDevEnv && devOverrides ? devOverrides[itemId] || null : null;
+					var src = override || baseItem;
+					var mode =
+						src && (src.mode === "sticker" || src.fit === "contain")
+							? "sticker"
+							: "wallpaper";
+					var fit =
+						src && (src.fit === "contain" || src.fit === "cover")
+							? src.fit
+							: mode === "sticker"
+								? "contain"
+								: "cover";
+					var opacity =
+						src && typeof src.opacity === "number" && isFinite(src.opacity)
+							? Math.min(1, Math.max(0.05, src.opacity))
+							: 0.2;
+					var scale =
+						src && typeof src.scale === "number" && isFinite(src.scale)
+							? Math.min(3.5, Math.max(0.15, src.scale))
+							: 1;
+					var offsetX =
+						src && typeof src.offsetX === "number" && isFinite(src.offsetX)
+							? Math.min(200, Math.max(-200, Math.round(src.offsetX)))
+							: 0;
+					var offsetY =
+						src && typeof src.offsetY === "number" && isFinite(src.offsetY)
+							? Math.min(200, Math.max(-200, Math.round(src.offsetY)))
+							: 0;
+					var blurEnabled =
+						src && typeof src.blurEnabled === "boolean" ? src.blurEnabled : false;
+					var blur =
+						src && typeof src.blur === "number" && isFinite(src.blur)
+							? Math.min(30, Math.max(0, src.blur))
+							: 0;
+					root.setAttribute("data-chat-bg-" + slot + "-mode", mode);
+					root.setAttribute("data-chat-bg-" + slot + "-fit", fit);
+					root.style.setProperty("--chat-bg-" + slot + "-fit", fit);
+					root.style.setProperty("--chat-bg-" + slot + "-opacity", String(opacity));
+					root.style.setProperty("--chat-bg-" + slot + "-scale", String(scale));
+					root.style.setProperty("--chat-bg-" + slot + "-x", offsetX + "%");
+					root.style.setProperty("--chat-bg-" + slot + "-y", offsetY + "%");
+					root.style.setProperty(
+						"--chat-bg-" + slot + "-blur",
+						(blurEnabled ? blur : 0) + "px",
+					);
+				});
+				root.style.setProperty("--chat-hue", String(chatHue));
+				root.style.setProperty("--hue", String(chatHue));
+			} catch (_) {}
 		})();
 	</script>
 
 	<div id="chat-page" class="chat-page-container">
 		<ChatApp
-			client:load
-			chatServerUrl={CHAT_API}
-			walineServerUrl={WALINE_SERVER}
-			playlistOutApiUrl="https://playlistout-api.lengxiqwq.com"
-			rooms={rooms}
-			enableImageUpload={true}
+			client:only="svelte"
+			chatServerUrl={chatConfig.serverURL}
+			walineServerUrl={walineServerUrl}
+			playlistOutApiUrl={chatConfig.playlistOutApiURL || "https://playlistout-api.lengxiqwq.com"}
+			rooms={chatConfig.rooms}
+			enableImageUpload={chatConfig.enableImageUpload}
 			stickerPackUrls={stickerPackUrls}
-			musicTracks={[]}
-			initialMusicVolume={1}
-			interconnectSites={interconnectSites}
-			siteAvatar="/assets/images/kirino.webp"
+			musicTracks={musicTracks}
+			initialMusicVolume={initialVolume}
+			interconnectSites={chatConfig.interconnectSites ?? []}
+			siteAvatar={profileConfig.avatar}
 		/>
 	</div>
 </MainGridLayout>

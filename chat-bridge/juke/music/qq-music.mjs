@@ -137,19 +137,25 @@ export class QQMusicProvider {
     const promise = (async () => {
       const primary = await this.searchViaClientSearch(trimmed, safeLimit, safePage);
       if (primary.ok) {
-        this.setSearchCache(cacheKey, primary);
+        if (primary.tracks.length) this.setSearchCache(cacheKey, primary);
         return primary;
       }
 
+      let fallback;
       if (safePage === 1) {
-        const fallback = await this.searchViaSmartbox(trimmed, safeLimit);
-        if (fallback.ok) {
+        fallback = await this.searchViaSmartbox(trimmed, safeLimit);
+        if (fallback.ok && fallback.tracks.length) {
           this.setSearchCache(cacheKey, fallback);
           return fallback;
         }
       }
 
-      throw new Error('在线曲库搜索暂时不可用，请稍后重试');
+      const failed = [primary, fallback].filter(Boolean);
+      const limited = failed.some(result => result.status === 429);
+      const http = failed.find(result => result.status);
+      const reason = limited ? '请求受限（HTTP 429）' : http ? '返回 HTTP ' + http.status
+        : failed.some(result => result.timedOut) ? '响应超时' : '未返回有效的搜索结果';
+      throw Object.assign(new Error('QQ 音乐搜索接口' + reason + '，请稍后重试'), { isRiskControl: limited });
     })();
 
     this.inFlightSearches.set(cacheKey, promise);
@@ -177,9 +183,9 @@ export class QQMusicProvider {
         headers: QQ_HEADERS,
         signal: AbortSignal.timeout(3500)
       });
-      if (!resp.ok) return { ok: false, tracks: [] };
+      if (!resp.ok) return { ok: false, status: resp.status };
       const data = await resp.json();
-      if (typeof data?.code === 'number' && data.code !== 0) {
+      if (data?.code != null && Number(data.code) !== 0) {
         return { ok: false, tracks: [] };
       }
       const song = data.data?.song;
@@ -220,8 +226,8 @@ export class QQMusicProvider {
       const total = Number(song.totalnum);
       const hasMore = total > 0 ? page * limit < total : list.length >= limit;
       return { ok: true, tracks: tracks.slice(0, limit), hasMore };
-    } catch {
-      return { ok: false, tracks: [] };
+    } catch (error) {
+      return { ok: false, timedOut: error.name === 'TimeoutError' };
     }
   }
 
@@ -232,9 +238,9 @@ export class QQMusicProvider {
         headers: QQ_HEADERS,
         signal: AbortSignal.timeout(3500)
       });
-      if (!resp.ok) return { ok: false, tracks: [] };
+      if (!resp.ok) return { ok: false, status: resp.status };
       const data = await resp.json();
-      if (typeof data?.code === 'number' && data.code !== 0) {
+      if (data?.code != null && Number(data.code) !== 0) {
         return { ok: false, tracks: [] };
       }
       const items = data.data?.song?.itemlist;
@@ -258,8 +264,8 @@ export class QQMusicProvider {
         });
       }
       return { ok: true, tracks, hasMore: false };
-    } catch {
-      return { ok: false, tracks: [] };
+    } catch (error) {
+      return { ok: false, timedOut: error.name === 'TimeoutError' };
     }
   }
 
@@ -272,7 +278,7 @@ export class QQMusicProvider {
       if (!response.ok) {
         await response.body?.cancel();
         if (response.status === 404) return null;
-        throw new Error('resolver HTTP ' + response.status);
+        throw Object.assign(new Error('resolver HTTP ' + response.status), { isRiskControl: response.status === 429 });
       }
       const json = await response.json();
       if (json?.code === 110001 || json?.code === 110002) {
@@ -282,8 +288,13 @@ export class QQMusicProvider {
         throw err;
       }
       const data = source.read(json);
-      if (data == null || typeof data !== 'object') return null;
-      if (typeof data.url !== 'string' || !data.url.trim()) return null;
+      if (typeof data?.url !== 'string' || !data.url.trim()) {
+        if (Number(json?.code) === 404) return null;
+        if (!data || (json?.code !== undefined && ![0, 200].includes(Number(json.code)))) {
+          throw Object.assign(new Error('取源服务暂时异常'), { isRiskControl: Number(json?.code) === 429 });
+        }
+        return null;
+      }
       if (!isAllowedStreamTarget(data.url)) throw new Error('untrusted audio host');
       const mimeType = await probeAudio(data.url);
       const durationVal = Number(data.interval || data.duration);
@@ -326,19 +337,21 @@ export class QQMusicProvider {
 
     let temporaryFailure = false;
     let lastFailureReason = '';
+    let limited = false;
     const attempt = source => this.trySource(cleanMid, source).catch(err => {
       if (source === vkeys128Source && err.isRiskControl && Date.now() >= this.accountRetryAt) {
         this.accountRetryAt = Date.now() + 60_000;
         console.warn('[MusicSource] vkeys-128 上游账号暂时受限，一分钟后重试');
       }
       temporaryFailure = true;
+      limited ||= Boolean(err?.isRiskControl);
       lastFailureReason = err?.message || '上游音源服务响应异常';
       return null;
     });
     if (Date.now() < this.accountRetryAt) {
-      if (!cyapiSource) throw new Error('Music source temporarily unavailable');
+      if (!cyapiSource) throw Object.assign(new Error('Music source temporarily unavailable'), { isRiskControl: true });
       const source = await this.trySource(cleanMid, cyapiSource);
-      if (!source) throw new Error('Music source temporarily unavailable');
+      if (!source) throw Object.assign(new Error('Music source temporarily unavailable'), { isRiskControl: true });
       return source;
     }
     const primaryPromise = attempt(vkeys128Source);
@@ -375,7 +388,7 @@ export class QQMusicProvider {
       );
       if (winner) return winner;
     } catch {
-      if (temporaryFailure) throw new Error('Music source temporarily unavailable: ' + (lastFailureReason || '上游接口响应异常'));
+      if (temporaryFailure) throw Object.assign(new Error('Music source temporarily unavailable: ' + lastFailureReason), { isRiskControl: limited });
     }
 
     return null;

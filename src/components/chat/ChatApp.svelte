@@ -1,8 +1,9 @@
 <script lang="ts">
 import { onMount, tick, untrack } from "svelte";
+import { isInterconnectRoom } from "./chatRooms";
 import { installTeaBridge } from "./teaBridge";
 
-// 本站后端是 fnOS tea-bridge（HTTP 长轮询），先装上协议适配再建立聊天连接。
+// The fnOS tea-bridge speaks HTTP long-polling behind a WebSocket-compatible adapter.
 if (typeof window !== "undefined") installTeaBridge();
 import {
 	chatPushUnavailableReason,
@@ -16,7 +17,11 @@ import {
 	testChatPush,
 	updateChatPushMode,
 } from "./chatPush";
-import type { ChatRoomMeta, InterconnectSite } from "@/types/chatConfig";
+import type {
+	ChatRoomMeta,
+	InterconnectSite,
+	InterconnectSiteConfig,
+} from "@/types/chatConfig";
 import ChatWindow from "./ChatWindow.svelte";
 import ChatModal from "./ChatModal.svelte";
 import { positionChatFloating } from "./chatFloating";
@@ -41,10 +46,13 @@ import {
 	clearStoredChatUser,
 	clearWalineAuth,
 	consumeUrlWalineToken,
+	fetchInterconnectSites,
 	getOrCreateVisitorId,
 	GUEST_TOKEN_STORAGE_KEY,
 	formatClockSeconds,
+	invalidateUserDetailCache,
 	isMentionedForUser,
+	mergeInterconnectSites,
 	normalizeServerUrl,
 	persistStoredChatUser,
 	persistWalineCommentMeta,
@@ -54,14 +62,22 @@ import {
 	resolveChatAvatarUrl,
 	resolveCurrentUserEmail,
 	resolveInitialAuth,
+	stripSiteSuffix,
 	syncChatUserToWalineStorage,
 	type ServerPacket,
 	type MusicAudience,
 	saveMemberBadges,
 	searchOnlineMusic,
+	isExternalMatrixIdentity,
 } from "./chatClient";
+import { countChatStatusCharacters, fitsMatrixStatus, MAX_CHAT_STATUS_CHARACTERS } from "./chatStatus";
 import { appendTimelineMessage } from "./chatRoomActivity";
-import { buildMusicSharePayload } from "./chatShareProtocol";
+import { privateMusic } from "./chatPrivateMusic.svelte";
+import { buildMusicSharePayload, parseLxShareCard } from "./chatShareProtocol";
+import {
+	RECENT_CHAT_WINDOW_MS,
+	RECENT_MUSIC_SHARE_WINDOW_MS,
+} from "./chatTypes";
 import type {
 	ChatActiveThreadItem,
 	ChatCustomBadge,
@@ -72,6 +88,12 @@ import type {
 	ChatOnlineMember,
 	ChatProfileDraft,
 	ChatReadReceipt,
+	ChatRoomActionResult,
+	ChatRoomGuestAccess,
+	ChatRoomHistoryVisibility,
+	ChatRoomJoinRule,
+	ChatRoomMetaInfo,
+	ChatRoomPowerLevelPatch,
 	ChatSessionUser,
 	ChatSpectatorRecord,
 	ChatUserDetailSeed,
@@ -117,13 +139,52 @@ const {
 	enableImageUpload = true,
 	stickerPackUrls = ["/assets/stickers/qq", "/assets/stickers/bmoji", "/assets/stickers/miku"],
 	musicTracks = [],
-	initialMusicVolume = 1,
+	initialMusicVolume = 0.8,
 	interconnectSites = [],
 	siteAvatar = "",
 }: Props = $props();
 
 const LAST_SEEN_PREFIX = "lengxi_chat_last_seen:";
 const LAST_ROOM_STORAGE_KEY = "lengxi_chat_last_room";
+let runtimeRemoteSites = $state<InterconnectSiteConfig[] | null>(null);
+const effectiveInterconnectSites = $derived.by(() => {
+	const baseSites = mergeInterconnectSites(interconnectSites, runtimeRemoteSites);
+	const memberBadges = new Map<string, ChatCustomBadge[]>();
+	let selfAdminBadges: ChatCustomBadge[] | undefined;
+	const collectMember = (m?: {
+		userKey?: string;
+		isAdmin?: boolean;
+		customBadges?: ChatCustomBadge[];
+	} | null) => {
+		if (!m?.userKey || !Array.isArray(m.customBadges)) return;
+		memberBadges.set(m.userKey, m.customBadges);
+		if (m.userKey.startsWith("matrix:")) {
+			memberBadges.set(m.userKey.slice(7), m.customBadges);
+		} else if (m.userKey.startsWith("@")) {
+			memberBadges.set(`matrix:${m.userKey}`, m.customBadges);
+		}
+		if (m.isAdmin || m.userKey === "waline:1") {
+			selfAdminBadges = m.customBadges;
+		}
+	};
+	for (const m of globalMemberDirectory) collectMember(m);
+	for (const m of roomMentionMembers) collectMember(m);
+	for (const m of onlineMembers) collectMember(m);
+	if (currentUser) collectMember(currentUser);
+
+	return baseSites.map((site) => {
+		const liveBadges = site.isSelf
+			? selfAdminBadges
+			: site.matrixUserId
+				? (memberBadges.get(site.matrixUserId) ??
+					memberBadges.get(`matrix:${site.matrixUserId}`))
+				: undefined;
+		if (liveBadges !== undefined) {
+			return { ...site, ownerCustomBadges: liveBadges };
+		}
+		return site;
+	});
+});
 
 let mobileDrawer = $state<"none" | "room" | "music">("none");
 const roomPanelId = "chat-room-panel";
@@ -178,9 +239,23 @@ $effect(() => {
 	}
 });
 let roomOnlineMembers = $state<ChatOnlineMember[]>([]);
+const externalOnlineCount = $derived(
+	roomOnlineMembers.filter((m) => isExternalMatrixIdentity(m)).length,
+);
 let hasGlobalPresence = false;
 let roomMentionMembers = $state<ChatMentionCandidate[]>([]);
 let globalMemberDirectory = $state<ChatMentionCandidate[]>([]);
+let pendingProfileUpdate: Record<string, unknown> | null = null;
+let pendingStatusUpdate = $state.raw<{
+	requestId: string;
+	userKey: string;
+	status: string;
+	sentOn?: WebSocket;
+	saved?: boolean;
+} | null>(null);
+let profileAuthSocket: WebSocket | null = null;
+let statusSyncMessage = $state("");
+let statusResultTimer: ReturnType<typeof setTimeout> | undefined;
 const mentionMembers = $derived.by<ChatMentionCandidate[]>(() => {
 	const onlineKeys = new Set(onlineMembers.map((member) => member.userKey));
 	const merged = new Map<string, ChatMentionCandidate>();
@@ -222,6 +297,15 @@ let totalOnlineCount = $state(0);
 let messages = $state<ChatMessageRecord[]>([]);
 const MAX_CACHED_MSGS_PER_ROOM = 120;
 const roomMessageCache = new Map<string, ChatMessageRecord[]>();
+let privateRecallSessionUserKey = "";
+
+function clearPrivateRecallMessages() {
+	messages = messages.filter((message) => !message.isRedacted);
+	for (const [roomKey, cached] of roomMessageCache) {
+		roomMessageCache.set(roomKey, cached.filter((message) => !message.isRedacted));
+	}
+	privateRecallSessionUserKey = "";
+}
 
 function cacheRoomMessages(roomKey: string, list: ChatMessageRecord[]): void {
 	roomMessageCache.set(
@@ -257,6 +341,21 @@ function mergeRoomMessages(
 		(a, b) => a.createdAt - b.createdAt,
 	);
 }
+
+function mergePrivateRecallMessages(
+	publicMessages: ChatMessageRecord[],
+	privateRecallMessages: ChatMessageRecord[] = [],
+): ChatMessageRecord[] {
+	if (privateRecallMessages.length === 0) return publicMessages;
+	const merged = [...publicMessages];
+	for (const original of privateRecallMessages) {
+		if (!original?.msgUid || merged.some((message) => message.msgUid === original.msgUid)) continue;
+		const noticeIndex = merged.findIndex((message) => message.recalledMsgUid === original.msgUid);
+		if (noticeIndex >= 0) merged.splice(noticeIndex, 0, { ...original, isRedacted: true });
+		else merged.push({ ...original, isRedacted: true });
+	}
+	return merged.sort((a, b) => a.createdAt - b.createdAt || Number(Boolean(b.isRedacted)) - Number(Boolean(a.isRedacted)));
+}
 let hasMoreHistory = $state(false);
 let oldestHistoryId = $state(0);
 let isLoadingHistory = $state(false);
@@ -265,6 +364,8 @@ type HistoryBuffer = {
 	batches: ChatMessageRecord[][];
 	oldest?: ChatMessageRecord;
 	hasMore: boolean;
+	targetUid?: string;
+	sinceCreatedAt?: number;
 };
 let pendingHistoryLoad: {
 	promise: Promise<boolean>;
@@ -304,6 +405,11 @@ let pinnedUids = $state<string[]>([]);
 let pinnedDetails = $state<ChatMessageRecord[]>([]);
 let roomTopic = $state<string>("");
 let roomAvatars = $state<Record<string, string>>({});
+let matrixRoomNames = $state<Record<string, string>>({
+	interconnect: "互联聊天室",
+	chat: "闲聊",
+});
+let roomMetaByRoom = $state<Record<string, ChatRoomMetaInfo>>({});
 let typingUsers = $state<string[]>([]);
 const typingUserTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
@@ -338,6 +444,7 @@ function clearPendingSongRequests() {
 
 let isSkippingTrack = $state(false);
 let skipPendingTimer: number | null = null;
+let pendingPlayQueuedUid: string | null = null;
 let clockOffsetMs = $state(0);
 let hasClockSample = false;
 const musicClock = new MusicClock();
@@ -351,15 +458,72 @@ const pendingClockPings = new WeakMap<
 let chatAudio: HTMLAudioElement | null = $state(null);
 let noticeText = $state("");
 let noticeVisible = $state(false);
-let noticeTone = $state<"default" | "error" | "success">("default");
+let noticeTone = $state<"default" | "error" | "success" | "share">("default");
 let targetMessageUid = $state("");
 let showInterconnect = $state(false);
 let activeThreads = $state<ChatActiveThreadItem[]>([]);
+let recentMentions = $state<ChatMessageRecord[]>([]);
+let recentShares = $state<ChatMessageRecord[]>([]);
+
+function upsertRecentRecord(
+	list: ChatMessageRecord[],
+	msg: ChatMessageRecord,
+	limit: number,
+	getWindowMs?: (item: ChatMessageRecord) => number,
+): ChatMessageRecord[] {
+	const now = Date.now();
+	const withinWindow = (item: ChatMessageRecord) => {
+		const win = getWindowMs ? getWindowMs(item) : RECENT_CHAT_WINDOW_MS;
+		return (item.createdAt || 0) >= now - win;
+	};
+	const next = list.filter((m) => m.msgUid !== msg.msgUid && withinWindow(m));
+	if (withinWindow(msg) && !msg.recalledMsgUid) {
+		next.unshift(msg);
+	}
+	return next
+		.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
+		.slice(0, limit);
+}
+
+function getShareWindowMs(item: ChatMessageRecord): number {
+	const share = parseLxShareCard(item.content);
+	return share?.kind === "music"
+		? RECENT_MUSIC_SHARE_WINDOW_MS
+		: RECENT_CHAT_WINDOW_MS;
+}
+
+function syncRecentFeedsForMessage(msg: ChatMessageRecord) {
+	if (msg.recalledMsgUid || msg.kind !== "user") {
+		recentMentions = recentMentions.filter((m) => m.msgUid !== msg.msgUid);
+		recentShares = recentShares.filter((m) => m.msgUid !== msg.msgUid);
+		return;
+	}
+	if (isMentionedForUser(msg, currentUser)) {
+		recentMentions = upsertRecentRecord(recentMentions, msg, 100);
+	} else {
+		recentMentions = recentMentions.filter((m) => m.msgUid !== msg.msgUid);
+	}
+	if (parseLxShareCard(msg.content)) {
+		recentShares = upsertRecentRecord(recentShares, msg, 120, getShareWindowMs);
+	} else {
+		recentShares = recentShares.filter((m) => m.msgUid !== msg.msgUid);
+	}
+}
+
+function removeRecentFeedsByUid(msgUid: string) {
+	if (recentMentions.some((m) => m.msgUid === msgUid)) {
+		recentMentions = recentMentions.filter((m) => m.msgUid !== msgUid);
+	}
+	if (recentShares.some((m) => m.msgUid === msgUid)) {
+		recentShares = recentShares.filter((m) => m.msgUid !== msgUid);
+	}
+}
 let totalChatterCount = $state(0);
 let playlistRefreshSeq = $state(0);
 let musicPanelRef: {
 	toggleListenControl?: () => void;
 	startListeningControl?: () => void;
+	pauseListeningControl?: () => void;
 	openPlayerTab?: () => void;
 } | null = $state(null);
 let pendingSongListen = $state<{ room: string; playUid: string } | null>(null);
@@ -867,6 +1031,7 @@ async function handleSidePanelDrop(slot: "left" | "right", e: DragEvent) {
 let showAuthModal = $state(false);
 let showUserDetailModal = $state(false);
 let showPollCreateModal = $state(false);
+let showRoomInfoModal = $state(false);
 
 // 非首屏必需的弹窗与点歌台面板按需动态加载，减小聊天页首包 JS 体积
 let MusicPanelComp = $state<
@@ -928,6 +1093,9 @@ let ChatProfileModalComp = $state<
 let ChatUserDetailModalComp = $state<
 	typeof import("./ChatUserDetailModal.svelte").default | null
 >(null);
+let ChatRoomInfoModalComp = $state<
+	typeof import("./ChatRoomInfoModal.svelte").default | null
+>(null);
 
 $effect(() => {
 	if (showAuthModal && !ChatAuthModalComp) {
@@ -981,11 +1149,24 @@ $effect(() => {
 			});
 	}
 });
+$effect(() => {
+	if (showRoomInfoModal && !ChatRoomInfoModalComp) {
+		void import("./ChatRoomInfoModal.svelte")
+			.then((mod) => {
+				ChatRoomInfoModalComp = mod.default;
+			})
+			.catch((err) => {
+				console.error("[chat] Failed to load ChatRoomInfoModal:", err);
+				showRoomInfoModal = false;
+				showNotice("房间信息弹窗加载失败，请检查网络后重试", "error");
+			});
+	}
+});
 
 function openAuthModal() {
 	showUserDetailModal = false;
 	showProfileModal = false;
-	mobileDrawer = "none";
+	showRoomInfoModal = false;
 	closeSplitRoom();
 	showAuthModal = true;
 }
@@ -994,18 +1175,8 @@ $effect(() => {
 	if (showAuthModal) {
 		showUserDetailModal = false;
 		showProfileModal = false;
-		mobileDrawer = "none";
+		showRoomInfoModal = false;
 		closeSplitRoom();
-	}
-	if (
-		showAuthModal ||
-		showProfileModal ||
-		showUserDetailModal ||
-		showPollCreateModal
-	) {
-		if (mobileDrawer !== "none") {
-			mobileDrawer = "none";
-		}
 	}
 });
 let userDetailSeed = $state<ChatUserDetailSeed | null>(null);
@@ -1094,11 +1265,20 @@ function runSecondaryStartup() {
 		if (!isUnmounted && !ChatProfileModalComp)
 			ChatProfileModalComp = mod.default;
 	}).catch(() => {});
+	void import("./ChatRoomInfoModal.svelte").then((mod) => {
+		if (!isUnmounted && !ChatRoomInfoModalComp)
+			ChatRoomInfoModalComp = mod.default;
+	}).catch(() => {});
 	void loadStickerPacks(stickerPackUrls).then((packs) => {
 		if (!isUnmounted) stickerPacks = packs;
 	});
 	void refreshGlobalPresence();
 	void refreshMemberDirectory();
+	void fetchInterconnectSites(normalizedChatServer).then((sites) => {
+		if (!isUnmounted && sites && sites.length > 0) {
+			runtimeRemoteSites = sites;
+		}
+	});
 }
 
 $effect(() => {
@@ -1132,6 +1312,7 @@ const normalizedChatServer = $derived(normalizeServerUrl(chatServerUrl));
 
 function clearSkipPending() {
 	isSkippingTrack = false;
+	pendingPlayQueuedUid = null;
 	if (skipPendingTimer !== null) {
 		window.clearTimeout(skipPendingTimer);
 		skipPendingTimer = null;
@@ -1145,8 +1326,17 @@ function startSkipPending() {
 	}
 	skipPendingTimer = window.setTimeout(() => {
 		isSkippingTrack = false;
+		pendingPlayQueuedUid = null;
 		skipPendingTimer = null;
 	}, 4500);
+}
+
+function sendTracedMusicControl(type: string, target?: string) {
+	const requestId = createChatRequestId();
+	const playUid = musicState?.current?.uid;
+	const sent = sendPacket({ type: 'music:' + type, requestId, playUid, uid: target });
+	recordMusicEvent('command-' + type, playUid, { requestId, room: currentRoom, sent, target: target ?? '' });
+	return sent;
 }
 
 function handleSkipTrack() {
@@ -1155,10 +1345,8 @@ function handleSkipTrack() {
 		return;
 	}
 	if (isSkippingTrack) return;
-	recordMusicEvent("command-skip", musicState?.current?.uid);
-	if (sendPacket({ type: "music:skip", playUid: musicState?.current?.uid })) {
+	if (sendTracedMusicControl("skip")) {
 		startSkipPending();
-		showNotice("已跳过当前播放", "success");
 	}
 }
 
@@ -1168,28 +1356,8 @@ function handleVoteSkip() {
 		return;
 	}
 	if (isSkippingTrack) return;
-	recordMusicEvent("command-vote_skip", musicState?.current?.uid);
-	const hasVoted = Boolean(
-		musicState?.current?.skipVotes.includes(currentUser.userKey),
-	);
-	const willPass =
-		!hasVoted &&
-		(musicState?.voteCount ?? 0) + 1 >= (musicState?.voteThreshold ?? 2);
-	if (
-		sendPacket({
-			type: "music:vote_skip",
-			playUid: musicState?.current?.uid,
-		})
-	) {
-		if (willPass) {
-			startSkipPending();
-			showNotice("投票切歌已通过，正在切歌", "success");
-		} else if (!hasVoted) {
-			showNotice(
-				`已投票切歌（当前 ${(musicState?.voteCount ?? 0) + 1}/${musicState?.voteThreshold ?? 2} 票）`,
-				"default",
-			);
-		}
+	if (sendTracedMusicControl("vote_skip")) {
+		startSkipPending();
 	}
 }
 
@@ -1198,16 +1366,9 @@ function handlePlayQueued(uid: string) {
 		openAuthModal();
 		return;
 	}
-	recordMusicEvent("command-play_queued", musicState?.current?.uid);
-	if (
-		sendPacket({
-			type: "music:play_queued",
-			uid,
-			playUid: musicState?.current?.uid,
-		})
-	) {
+	if (sendTracedMusicControl("play_queued", uid)) {
 		startSkipPending();
-		showNotice("已切换为播放该曲目", "success");
+		pendingPlayQueuedUid = uid;
 	}
 }
 
@@ -1299,6 +1460,23 @@ function clearRotationAction() {
 	rotationOfferPlayUid = "";
 }
 
+function createChatRequestId(): string {
+	if (typeof crypto !== "undefined") {
+		if (typeof crypto.randomUUID === "function") {
+			return crypto.randomUUID();
+		}
+		if (typeof crypto.getRandomValues === "function") {
+			const bytes = new Uint8Array(16);
+			crypto.getRandomValues(bytes);
+			bytes[6] = (bytes[6] & 0x0f) | 0x40;
+			bytes[8] = (bytes[8] & 0x3f) | 0x80;
+			const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+			return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+		}
+	}
+	return `req-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+}
+
 function sendRotationRequest(track: RotationQueueItem, choiceId?: string) {
 	if (!currentUser) {
 		openAuthModal();
@@ -1308,7 +1486,7 @@ function sendRotationRequest(track: RotationQueueItem, choiceId?: string) {
 	const entryId = track.entryId ?? track.id;
 	const offer = choiceId ? rotationAction?.offer : undefined;
 	if (choiceId && !offer) return;
-	const requestId = crypto.randomUUID();
+	const requestId = createChatRequestId();
 	const playUid = musicState?.current?.uid ?? "";
 	const command = offer
 		? { type: "music:confirm_rotation", offerId: offer.token, choiceId }
@@ -1337,7 +1515,8 @@ function sendRotationRequest(track: RotationQueueItem, choiceId?: string) {
 		rotationAction = { entryId, offer, code: "SOURCE_TEMPORARY", message: "连接暂时不可用，请重试" };
 		return;
 	}
-	recordMusicEvent(choiceId ? "command-confirm_rotation" : "command-play_rotation", track.id);
+	recordMusicEvent(choiceId ? "command-confirm_rotation" : "command-play_rotation", track.id,
+		{ requestId, room: currentRoom, title: track.title, artist: track.artist ?? "" });
 	rotationOrigin = track;
 	if (!choiceId) rotationOfferPlayUid = playUid;
 	rotationAction = { entryId, offer, pending: true };
@@ -1345,7 +1524,7 @@ function sendRotationRequest(track: RotationQueueItem, choiceId?: string) {
 	rotationRequestTimer = window.setTimeout(() => {
 		clearRotationRequest();
 		rotationAction = { entryId, offer, code: "SOURCE_TEMPORARY", message: "未收到切播结果，请检查当前播放后重试" };
-	}, track.entryId ? 13_000 : 6000);
+	}, track.entryId ? 43_000 : 6000);
 }
 
 function handlePlayRotationTrack(track: RotationQueueItem, anchor?: HTMLElement) {
@@ -1429,20 +1608,23 @@ function placeGlobalToast(node: HTMLDivElement) {
 	};
 }
 
-function showNotice(msg: string, tone?: "default" | "error" | "success") {
+function showNotice(msg: string, tone?: "default" | "error" | "success" | "share", retry: (() => void) | null = null) {
+	retryShare = retry;
 	noticeText = msg;
 	noticeTone =
 		tone ??
 		(/(失败|不可用|异常|错误|无法|未找到|超时|拒绝|拦截|未授予|无效|不能|失效)/.test(msg)
 			? "error"
-			: /(成功|已加入|已点播|已收藏|已导入|已刷新|已保存|已删除|已更新|已跳过|已重新洗牌|已开启|已复制|已同步|已移出|已切换)/.test(msg)
-				? "success"
-				: "default");
+			: /(?:已分享|准备分享)/.test(msg)
+				? "share"
+				: /(成功|已加入|已点播|已导入|已刷新|已保存|已删除|已开启|已同步|已移出)/.test(msg)
+					? "success"
+					: "default");
 	noticeVisible = true;
 	if (noticeTimer !== null) window.clearTimeout(noticeTimer);
 	noticeTimer = window.setTimeout(() => {
 		noticeVisible = false;
-	}, 3600);
+	}, retry ? 12_000 : 3600);
 }
 
 function pushTestStorageKey(userKey: string) {
@@ -1800,6 +1982,10 @@ function connectRoom(roomId: string) {
 					if (packet.self.authType === "waline") {
 						syncChatUserToWalineStorage(packet.self);
 					}
+					syncMemberProfileLists(packet.self);
+					profileAuthSocket = socket;
+					flushStatusUpdate();
+					flushPendingProfileUpdate();
 				} else if (currentAuth) {
 					clearStoredChatUser();
 					if (currentAuth.kind === "waline") {
@@ -1810,11 +1996,11 @@ function connectRoom(roomId: string) {
 					currentAuth = null;
 					walineToken = "";
 				}
-				messages = mergeRoomMessages(
+				messages = mergePrivateRecallMessages(mergeRoomMessages(
 					packet.messages,
 					isRoomReady ? messages : [],
 					Boolean(packet.hasMoreHistory),
-				);
+				), packet.privateRecallMessages);
 				hasMoreHistory = Boolean(packet.hasMoreHistory);
 				finishHistoryLoad();
 				const userKey = packet.self?.userKey || "guest";
@@ -1859,6 +2045,8 @@ function connectRoom(roomId: string) {
 				if (packet.musicAudience) musicAudience = packet.musicAudience;
 				oldestHistoryId = messages[0]?.id ?? packet.oldestHistoryId ?? 0;
 				activeThreads = packet.activeThreads ?? [];
+				recentMentions = packet.recentMentions ?? [];
+				recentShares = packet.recentShares ?? [];
 				pinnedUids = packet.pinnedUids ?? [];
 				pinnedDetails = packet.pinnedDetails ?? [];
 				roomTopic = packet.topic ?? "";
@@ -1871,7 +2059,28 @@ function connectRoom(roomId: string) {
 							: {}),
 					};
 				}
+				if (packet.matrixRoomNames || typeof packet.matrixRoomName === "string") {
+					matrixRoomNames = {
+						...matrixRoomNames,
+						...(packet.matrixRoomNames ?? {}),
+						...(typeof packet.matrixRoomName === "string"
+							? { [packet.roomId]: packet.matrixRoomName }
+							: {}),
+					};
+				}
+				if (packet.roomMeta) {
+					roomMetaByRoom = {
+						...roomMetaByRoom,
+						[packet.roomId]: packet.roomMeta,
+					};
+				}
 				readReceipts = packet.readReceipts ?? {};
+				if (
+					Array.isArray(packet.interconnectSites) &&
+					packet.interconnectSites.length > 0
+				) {
+					runtimeRemoteSites = packet.interconnectSites;
+				}
 				clearAllTypingTimers();
 				clearSkipPending();
 				roomInitSeq += 1;
@@ -1892,11 +2101,12 @@ function connectRoom(roomId: string) {
 				if (packet.roomId === currentRoom && isRoomReady) {
 					const buffer = pendingHistoryLoad?.buffer;
 					if (buffer) {
-						const oldest = packet.messages[0];
+						const historyMessages = mergePrivateRecallMessages(packet.messages, packet.privateRecallMessages);
+						const oldest = historyMessages[0];
 						buffer.hasMore = Boolean(packet.hasMoreHistory);
 						if (oldest && oldest.msgUid !== buffer.oldest?.msgUid) {
 							buffer.oldest = oldest;
-							buffer.batches.push(packet.messages);
+							buffer.batches.push(historyMessages);
 							finishHistoryLoad(true);
 						} else if (!buffer.hasMore) {
 							finishHistoryLoad(true);
@@ -1905,7 +2115,8 @@ function connectRoom(roomId: string) {
 					}
 					const previousOldestUid = messages[0]?.msgUid;
 					hasMoreHistory = Boolean(packet.hasMoreHistory);
-					if (packet.messages.length > 0) prependHistory(packet.messages);
+					const historyMessages = mergePrivateRecallMessages(packet.messages, packet.privateRecallMessages);
+					if (historyMessages.length > 0) prependHistory(historyMessages);
 					if (messages.length > 0) {
 						oldestHistoryId = messages[0].id;
 					} else if (packet.oldestHistoryId) {
@@ -1932,14 +2143,27 @@ function connectRoom(roomId: string) {
 				}
 				break;
 			}
+			case "auth:status_result": {
+				handleStatusResult(packet);
+				break;
+			}
 			case "auth:result": {
+				if (privateRecallSessionUserKey && packet.user?.userKey !== privateRecallSessionUserKey) {
+					clearPrivateRecallMessages();
+				}
 				currentUser = packet.user;
 				if (packet.user) {
 					persistStoredChatUser(packet.user);
 					if (packet.user.authType === "waline") {
 						syncChatUserToWalineStorage(packet.user);
 					}
+					syncMemberProfileLists(packet.user);
+					profileAuthSocket = socket;
+					flushStatusUpdate();
+					flushPendingProfileUpdate();
 				} else {
+					pendingProfileUpdate = null;
+					resetStatusUpdate();
 					clearStoredChatUser();
 				}
 				if (packet.user?.authType !== "waline") {
@@ -1952,8 +2176,12 @@ function connectRoom(roomId: string) {
 					sessionUnreadSince = 0;
 					serverUnreadCount = 0;
 					serverUnreadUserCount = 0;
+					recentMentions = [];
 					roomInitSeq += 1;
 				} else if (!packet.roomId || packet.roomId === currentRoom) {
+					if (Array.isArray(packet.recentMentions)) {
+						recentMentions = packet.recentMentions;
+					}
 					if (packet.readReceipts) {
 						readReceipts = packet.readReceipts;
 					}
@@ -2119,31 +2347,7 @@ function connectRoom(roomId: string) {
 				break;
 			}
 			case "member:badges_updated": {
-				const { userKey, customBadges } = packet;
-				if (currentUser && currentUser.userKey === userKey) {
-					currentUser = {
-						...currentUser,
-						customBadges,
-					};
-				}
-				roomOnlineMembers = roomOnlineMembers.map((m) =>
-					m.userKey === userKey ? { ...m, customBadges } : m,
-				);
-				roomMentionMembers = roomMentionMembers.map((m) =>
-					m.userKey === userKey ? { ...m, customBadges } : m,
-				);
-				globalMemberDirectory = globalMemberDirectory.map((m) =>
-					m.userKey === userKey ? { ...m, customBadges } : m,
-				);
-				messages = messages.map((m) =>
-					m.userKey === userKey ? { ...m, customBadges } : m,
-				);
-				if (userDetailSeed && userDetailSeed.userKey === userKey) {
-					userDetailSeed = {
-						...userDetailSeed,
-						customBadges,
-					};
-				}
+				applyMemberCustomBadges(packet.userKey, packet.customBadges);
 				break;
 			}
 			case "presence:update": {
@@ -2175,9 +2379,14 @@ function connectRoom(roomId: string) {
 				// 撤回提示随 chat:recalled 原位替换；兼容旧客户端的广播不应追加到末尾。
 				if (packet.message.recalledMsgUid) break;
 				const isCurrent = packet.roomId === currentRoom;
+				if (shareReceipts.size && packet.message.userKey === currentUser?.userKey && packet.message.content) {
+					const card = parseLxShareCard(packet.message.content);
+					if (card?.kind === "music") shareReceipts.get(JSON.stringify([packet.roomId, card.sharedAudioUrl]))?.(true);
+				}
 				if (isCurrent) {
 					if (!messages.some((m) => m.msgUid === packet.message.msgUid)) {
 						messages = appendTimelineMessage(messages, packet.message);
+						syncRecentFeedsForMessage(packet.message);
 						if (
 							packet.message.kind !== "system" && isDocumentHidden() &&
 							isMentionedForUser(packet.message, currentUser)
@@ -2214,6 +2423,7 @@ function connectRoom(roomId: string) {
 			case "chat:updated": {
 				if (packet.roomId !== currentRoom) break;
 				const updated = packet.message;
+				syncRecentFeedsForMessage(updated);
 				messages = messages.map((message) => {
 					if (message.msgUid === updated.msgUid) return updated;
 					if (message.replyTo?.msgUid !== updated.msgUid) return message;
@@ -2236,6 +2446,7 @@ function connectRoom(roomId: string) {
 				const notice =
 					packet.type === "chat:recalled" ? packet.notice : undefined;
 				if (packet.roomId === currentRoom) {
+					removeRecentFeedsByUid(packet.msgUid);
 					messages = messages
 						.flatMap((m) =>
 							m.msgUid === packet.msgUid ? (notice ? [notice] : []) : [m],
@@ -2280,8 +2491,17 @@ function connectRoom(roomId: string) {
 				}
 				break;
 			}
+			case "chat:recall_archive": {
+				if (packet.roomId !== currentRoom || !currentUser?.isAdmin) break;
+				privateRecallSessionUserKey = currentUser.userKey;
+				messages = mergePrivateRecallMessages(messages, [packet.message]);
+				const cached = roomMessageCache.get(packet.roomId);
+				if (cached) roomMessageCache.set(packet.roomId, mergePrivateRecallMessages(cached, [packet.message]));
+				break;
+			}
 			case "chat:reaction_updated": {
 				if (packet.roomId === currentRoom) {
+					removeRecentFeedsByUid(packet.msgUid);
 					messages = messages.map((m) =>
 						m.msgUid === packet.msgUid
 							? { ...m, reactions: packet.reactions }
@@ -2296,9 +2516,10 @@ function connectRoom(roomId: string) {
 						.replace(/\s+/g, " ")
 						.trim()
 						.slice(0, 120);
+					let editedRecord: ChatMessageRecord | null = null;
 					messages = messages.map((m) => {
 						if (m.msgUid === packet.msgUid) {
-							return {
+							editedRecord = {
 								...m,
 								content: packet.content,
 								mentionKeys: packet.mentionKeys,
@@ -2306,6 +2527,7 @@ function connectRoom(roomId: string) {
 								isEdited: true,
 								editedAt: packet.editedAt,
 							};
+							return editedRecord;
 						}
 						if (m.replyTo && m.replyTo.msgUid === packet.msgUid) {
 							return {
@@ -2315,6 +2537,36 @@ function connectRoom(roomId: string) {
 						}
 						return m;
 					});
+					if (editedRecord) {
+						syncRecentFeedsForMessage(editedRecord);
+					} else {
+						recentMentions = recentMentions
+							.map((m) =>
+								m.msgUid === packet.msgUid
+									? {
+											...m,
+											content: packet.content,
+											mentionKeys: packet.mentionKeys,
+											mentionEntities: packet.mentionEntities,
+											isEdited: true,
+											editedAt: packet.editedAt,
+										}
+									: m,
+							)
+							.filter((m) => isMentionedForUser(m, currentUser));
+						recentShares = recentShares
+							.map((m) =>
+								m.msgUid === packet.msgUid
+									? {
+											...m,
+											content: packet.content,
+											isEdited: true,
+											editedAt: packet.editedAt,
+										}
+									: m,
+							)
+							.filter((m) => Boolean(parseLxShareCard(m.content)));
+					}
 				}
 				break;
 			}
@@ -2339,6 +2591,46 @@ function connectRoom(roomId: string) {
 						...roomAvatars,
 						[packet.roomId]: packet.avatar || "",
 					};
+				}
+				break;
+			}
+			case "chat:room_name_update": {
+				if (packet.roomId) {
+					matrixRoomNames = {
+						...matrixRoomNames,
+						[packet.roomId]: packet.matrixRoomName || "",
+					};
+				}
+				break;
+			}
+			case "chat:room_meta_update": {
+				if (packet.roomId && packet.roomMeta) {
+					roomMetaByRoom = {
+						...roomMetaByRoom,
+						[packet.roomId]: packet.roomMeta,
+					};
+				}
+				break;
+			}
+			case "chat:room_action_result": {
+				if (packet.ok && packet.roomId && packet.roomMeta) {
+					roomMetaByRoom = {
+						...roomMetaByRoom,
+						[packet.roomId]: packet.roomMeta,
+					};
+				}
+				if (packet.requestId) {
+					const pending = pendingRoomActions.get(packet.requestId);
+					if (pending) {
+						clearTimeout(pending.timer);
+						pendingRoomActions.delete(packet.requestId);
+						pending.resolve({
+							ok: Boolean(packet.ok),
+							error: packet.error,
+							roomId: packet.roomId,
+							roomMeta: packet.roomMeta,
+						});
+					}
 				}
 				break;
 			}
@@ -2382,6 +2674,7 @@ function connectRoom(roomId: string) {
 			}
 			case "chat:poll_updated": {
 				if (packet.roomId === currentRoom) {
+					removeRecentFeedsByUid(packet.msgUid);
 					messages = messages.map((m) =>
 						m.msgUid === packet.msgUid && m.poll
 							? {
@@ -2422,6 +2715,8 @@ function connectRoom(roomId: string) {
 				break;
 			}
 			case "music:request_result": {
+				recordMusicEvent("enqueue-result", packet.requestId, { room: packet.roomId, ok: packet.ok,
+					code: packet.code ?? "", reason: (packet.error ?? "").slice(0, 280) });
 				const pending = songRequests.get(packet.requestId);
 				if (!pending || pending.room !== packet.roomId) break;
 				pending.finish(packet.ok);
@@ -2488,12 +2783,14 @@ function connectRoom(roomId: string) {
 				break;
 			}
 			case "music:rotation_result": {
+				recordMusicEvent("rotation-result", packet.requestId, { room: packet.roomId,
+					ok: packet.ok, code: packet.code ?? "", reason: (packet.error ?? "").slice(0, 280) });
 				if (packet.roomId !== currentRoom || packet.requestId !== rotationRequestId || !rotationAction) break;
 				clearRotationRequest();
 				if (packet.ok) {
 					const title = rotationOrigin?.title;
 					clearRotationAction();
-					showNotice(title ? `已切换播放《${title}》` : "已切换播放选定曲目", "success");
+					showNotice(title ? `已切换播放《${title}》` : "已切换播放选定曲目", "default");
 					break;
 				}
 				if (packet.code === "AUTH_REQUIRED") openAuthModal();
@@ -2516,13 +2813,20 @@ function connectRoom(roomId: string) {
 				if (packet.roomId === currentRoom) {
 					const prevUid = musicState?.current?.uid ?? "";
 					const nextUid = packet.current?.uid ?? "";
-					const prevVotes = musicState?.voteCount ?? 0;
-					if (
-						!nextUid ||
-						nextUid !== prevUid ||
-						packet.voteCount !== prevVotes
-					) {
-						clearSkipPending();
+					const myKey = currentUser?.userKey;
+					const hadVote = !!myKey && !!musicState?.current?.skipVotes.includes(myKey);
+					const hasVote = !!myKey && !!packet.current?.skipVotes.includes(myKey);
+					if (isSkippingTrack && (nextUid !== prevUid || !nextUid || hasVote !== hadVote)) {
+						if (nextUid === prevUid && hasVote !== hadVote) {
+							clearSkipPending();
+							showNotice(hasVote ? `已投票切歌（${packet.voteCount}/${packet.voteThreshold} 票）` : "已撤回切歌投票", "default");
+						} else if (nextUid && nextUid !== prevUid && pendingPlayQueuedUid) {
+							clearSkipPending();
+							const currentTitle = packet.current?.track?.title;
+							showNotice(currentTitle ? `已切换播放《${currentTitle}》` : "已切换为播放该曲目", "success");
+						} else {
+							clearSkipPending();
+						}
 					}
 					if (!songOfferOrigin && rotationAction?.offer && !rotationAction.pending && nextUid !== rotationOfferPlayUid) {
 						rotationAction = { entryId: rotationAction.entryId, code: "PLAYBACK_CHANGED", message: "房间播放已变化，请重新查找" };
@@ -2570,6 +2874,13 @@ function connectRoom(roomId: string) {
 				break;
 			}
 			case "error": {
+				if (packet.code === "SHARE_AUDIO_REQUIRED" && packet.shareUrl) {
+					const receipt = shareReceipts.get(JSON.stringify([currentRoom, packet.shareUrl]));
+					if (receipt) {
+						receipt(false);
+						break;
+					}
+				}
 				if (rotationAction?.pending) {
 					clearRotationRequest();
 					rotationAction = { entryId: rotationAction.entryId, message: packet.message };
@@ -2625,6 +2936,7 @@ function connectRoom(roomId: string) {
 		clearSkipPending();
 		clearRotationAction();
 		clearPendingSongRequests();
+		clearPendingRoomActions("连接已断开，操作未确认");
 		connectionState = "reconnecting";
 		const delay = Math.min(10000, 1000 * 2 ** Math.min(4, reconnectAttempt));
 		reconnectAttempt += 1;
@@ -2665,6 +2977,7 @@ function handleRoomSelect(roomId: string) {
 	clearPendingSongRequests();
 	fallbackSearch = undefined;
 	isRoomReady = false;
+	shareRoomRevision++;
 	currentRoom = roomId;
 	persistStoredRoom(roomId);
 	syncRoomUrl(roomId);
@@ -2731,6 +3044,7 @@ function handleAuthenticated(
 		// 切换或确认为访客登录时清理可能失效的旧 Waline 凭证，防止刷新被拉回旁观态
 		clearWalineAuth();
 	}
+	resetStatusUpdate();
 	currentAuth = auth;
 	walineToken = auth.kind === "waline" ? auth.token : "";
 	lastMarkedServerReadAt = 0;
@@ -2778,6 +3092,7 @@ async function handleLogout() {
 		clearGuestAuth();
 	}
 	clearStoredChatUser();
+	resetStatusUpdate();
 	currentAuth = null;
 	walineToken = "";
 	currentUser = null;
@@ -2805,13 +3120,26 @@ function handleOpenUserProfile(seed: ChatUserDetailSeed) {
 		enriched.userKey.startsWith("name:") ||
 		enriched.userKey === "system:fallback";
 	if (needsKey && enriched.name) {
-		const onlineMatch = onlineMembers.find((m) => m.name === enriched.name);
-		const mentionMatch = mentionMembers.find((m) => m.name === enriched.name);
+		const targetCleanName = stripSiteSuffix(enriched.name) || enriched.name;
+		const onlineMatch = onlineMembers.find(
+			(m) => (stripSiteSuffix(m.name) || m.name) === targetCleanName,
+		);
+		const mentionMatch = mentionMembers.find(
+			(m) => (stripSiteSuffix(m.name) || m.name) === targetCleanName,
+		);
 		const selfMatch =
-			currentUser && currentUser.name === enriched.name ? currentUser : null;
+			currentUser &&
+			(stripSiteSuffix(currentUser.name) || currentUser.name) === targetCleanName
+				? currentUser
+				: null;
 		const msgMatch = [...messages]
 			.reverse()
-			.find((m) => m.kind === "user" && m.name === enriched.name && m.userKey);
+			.find(
+				(m) =>
+					m.kind === "user" &&
+					(stripSiteSuffix(m.name) || m.name) === targetCleanName &&
+					m.userKey,
+			);
 		const match = onlineMatch || mentionMatch || selfMatch || msgMatch;
 		if (match) {
 			enriched = {
@@ -2851,71 +3179,216 @@ function handleOpenPlaylistFromProfile(
 	closeSplitRoom();
 }
 
-function handleUpdateProfile(draft: ChatProfileDraft) {
-	if (!currentUser) return;
-	const cleanNick = draft.nickname.trim().slice(0, 16) || currentUser.name;
-	const cleanBadge = getFixedRoleBadge(currentUser);
-	const rawStatus = draft.status.trim().slice(0, 16);
-	const cleanStatus = rawStatus === "在线" ? "" : rawStatus;
-	const cleanUrl = draft.url.trim().slice(0, 200);
-	const cleanBio = (draft.bio ?? "").trim().slice(0, 80);
-	const packet: Record<string, unknown> = {
-		type: "auth:update_profile",
-		nickname: cleanNick,
-		badge: cleanBadge,
-		status: cleanStatus,
-		url: cleanUrl,
-		bio: cleanBio,
+function syncMemberProfileLists(user: ChatSessionUser) {
+	const patchMember = <T extends { userKey: string; name: string; avatar?: string; url?: string; bio?: string; status?: string }>(
+		item: T,
+	): T => {
+		if (item.userKey !== user.userKey) return item;
+		return {
+			...item,
+			name: user.name,
+			avatar: user.avatar,
+			url: user.url,
+			bio: user.bio,
+			status: user.status,
+		};
 	};
-	if (typeof draft.avatar === "string") {
-		packet.avatar = draft.avatar.trim().slice(0, 400);
+	roomOnlineMembers = roomOnlineMembers.map(patchMember);
+	onlineMembers = onlineMembers.map(patchMember);
+	roomMentionMembers = roomMentionMembers.map(patchMember);
+	globalMemberDirectory = globalMemberDirectory.map(patchMember);
+	if (userDetailSeed && userDetailSeed.userKey === user.userKey) {
+		userDetailSeed = {
+			...userDetailSeed,
+			name: user.name,
+			avatar: user.avatar,
+			url: user.url,
+			bio: user.bio,
+			status: user.status,
+		};
 	}
-	if (typeof draft.notifyEmail === "boolean") {
-		packet.notifyEmail = draft.notifyEmail;
+}
+
+function flushPendingProfileUpdate() {
+	if (!pendingProfileUpdate) return;
+	const packet = pendingProfileUpdate;
+	if (sendPacket(packet)) {
+		pendingProfileUpdate = null;
+		showNotice("个人资料已更新");
 	}
+}
+
+function resetStatusUpdate() {
+	clearTimeout(statusResultTimer);
+	pendingStatusUpdate = null;
+	profileAuthSocket = null;
+	statusSyncMessage = "";
+}
+
+function flushStatusUpdate() {
+	const update = pendingStatusUpdate;
+	if (!update || !ws || ws !== profileAuthSocket || ws.readyState !== WebSocket.OPEN) return;
+	if (currentUser?.userKey !== update.userKey) {
+		resetStatusUpdate();
+		return;
+	}
+	if (update.sentOn === ws) return;
+	ws.send(JSON.stringify({
+		type: "auth:update_profile",
+		requestId: update.requestId,
+		expectedUserKey: update.userKey,
+		status: update.status,
+		...(update.saved ? { resumeOnly: true } : {}),
+	}));
+	pendingStatusUpdate = { ...update, sentOn: ws };
+}
+
+function handleStatusResult(packet: Extract<ServerPacket, { type: "auth:status_result" }>) {
+	const update = pendingStatusUpdate;
+	if (!update || update.requestId !== packet.requestId || currentUser?.userKey !== update.userKey) return;
+	if (packet.stage === "saved") {
+		pendingStatusUpdate = { ...update, saved: true };
+		statusSyncMessage = "网站已保存，正在同步到 Matrix…";
+		return;
+	}
+	clearTimeout(statusResultTimer);
+	pendingStatusUpdate = null;
+	if (packet.stage === "synced") {
+		statusSyncMessage = "";
+		return;
+	}
+	const messages = {
+		save_failed: "网站未能保存状态",
+		sync_failed: "网站已保存，Matrix 同步失败",
+		superseded: "状态已被较新的修改替代",
+		sync_unknown: "网站已保存，尚未收到 Matrix 同步结果",
+	};
+	statusSyncMessage = messages[packet.stage];
+	if (!showProfileModal) showNotice(statusSyncMessage);
+}
+
+function requestStatusUpdate(status: string, userKey: string) {
+	clearTimeout(statusResultTimer);
+	const requestId = createChatRequestId();
+	pendingStatusUpdate = { requestId, userKey, status };
+	statusSyncMessage = "正在保存状态…";
+	flushStatusUpdate();
+	statusResultTimer = setTimeout(() => {
+		const update = pendingStatusUpdate;
+		if (update?.requestId !== requestId) return;
+		pendingStatusUpdate = null;
+		statusSyncMessage = update.saved ? "网站已保存，尚未收到 Matrix 同步结果" : "尚未收到网站保存确认";
+		if (!showProfileModal) showNotice(statusSyncMessage);
+	}, 75_000);
+}
+
+function handleUpdateProfile(draft: Partial<ChatProfileDraft>) {
+	if (!currentUser) return;
+	if (typeof draft.status === "string") {
+		const status = draft.status.trim();
+		if (countChatStatusCharacters(status) <= MAX_CHAT_STATUS_CHARACTERS && fitsMatrixStatus(status)) {
+			requestStatusUpdate(status, currentUser.userKey);
+		}
+		return;
+	}
+	const fields = {
+		...(typeof draft.nickname === "string" ? { nickname: draft.nickname.trim().slice(0, 16) || currentUser.name } : {}),
+		...(typeof draft.url === "string" ? { url: draft.url.trim().slice(0, 200) } : {}),
+		...(typeof draft.bio === "string" ? { bio: draft.bio.trim().slice(0, 80) } : {}),
+		...(typeof draft.avatar === "string" ? { avatar: draft.avatar.trim().slice(0, 400) } : {}),
+		...(typeof draft.notifyEmail === "boolean" ? { notifyEmail: draft.notifyEmail } : {}),
+	};
 	const updatedUser: ChatSessionUser = {
 		...currentUser,
-		name: cleanNick,
-		badge: cleanBadge,
-		status: cleanStatus,
-		url: cleanUrl,
-		bio: cleanBio,
-		...(typeof draft.avatar === "string"
-			? { avatar: draft.avatar.trim().slice(0, 400) }
-			: {}),
-		...(typeof draft.notifyEmail === "boolean"
-			? { notifyEmail: draft.notifyEmail }
-			: {}),
+		name: fields.nickname ?? currentUser.name,
+		badge: getFixedRoleBadge(currentUser),
+		url: fields.url ?? currentUser.url,
+		bio: fields.bio ?? currentUser.bio,
+		avatar: fields.avatar ?? currentUser.avatar,
+		notifyEmail: fields.notifyEmail ?? currentUser.notifyEmail,
 	};
 	currentUser = updatedUser;
 	persistStoredChatUser(updatedUser);
+	syncMemberProfileLists(updatedUser);
+	const walineProfile = {
+		...(fields.nickname !== undefined ? { display_name: fields.nickname } : {}),
+		...(fields.url !== undefined ? { url: fields.url } : {}),
+		...(fields.avatar ? { avatar: fields.avatar } : {}),
+	};
 	if (currentUser.authType === "waline") {
 		syncChatUserToWalineStorage(updatedUser);
-		if (walineToken && walineServerUrl) {
-			const hasExplicitAvatar =
-				typeof draft.avatar === "string" && Boolean(draft.avatar.trim());
+		if (walineToken && walineServerUrl && Object.keys(walineProfile).length) {
 			void fetch(`${normalizeServerUrl(walineServerUrl)}/api/user`, {
 				method: "PUT",
 				headers: {
 					"Content-Type": "application/json",
 					Authorization: `Bearer ${walineToken}`,
 				},
-				body: JSON.stringify({
-					display_name: cleanNick,
-					url: cleanUrl,
-					...(hasExplicitAvatar ? { avatar: updatedUser.avatar } : {}),
-				}),
+				body: JSON.stringify(walineProfile),
 			}).catch(() => {});
 		}
 	} else if (currentUser.authType === "guest") {
 		persistWalineCommentMeta({
-			nickname: cleanNick,
-			email: resolveCurrentUserEmail(currentUser),
-			url: cleanUrl,
+			nickname: updatedUser.name,
+			email: resolveCurrentUserEmail(updatedUser),
+			url: updatedUser.url ?? "",
 		});
 	}
-	if (sendPacket(packet)) {
-		showNotice("个人资料已更新");
+	pendingProfileUpdate = { ...pendingProfileUpdate, type: "auth:update_profile", ...fields };
+	flushPendingProfileUpdate();
+}
+
+function applyMemberCustomBadges(
+	targetUserKey: string,
+	badges: ChatCustomBadge[],
+) {
+	invalidateUserDetailCache(targetUserKey);
+	if (currentUser && currentUser.userKey === targetUserKey) {
+		currentUser = { ...currentUser, customBadges: badges };
+		persistStoredChatUser(currentUser);
+	}
+	roomOnlineMembers = roomOnlineMembers.map((m) =>
+		m.userKey === targetUserKey ? { ...m, customBadges: badges } : m,
+	);
+	roomMentionMembers = roomMentionMembers.map((m) =>
+		m.userKey === targetUserKey ? { ...m, customBadges: badges } : m,
+	);
+	globalMemberDirectory = globalMemberDirectory.map((m) =>
+		m.userKey === targetUserKey ? { ...m, customBadges: badges } : m,
+	);
+	messages = messages.map((m) =>
+		m.userKey === targetUserKey ? { ...m, customBadges: badges } : m,
+	);
+	for (const [roomKey, cached] of roomMessageCache) {
+		if (cached.some((m) => m.userKey === targetUserKey)) {
+			roomMessageCache.set(
+				roomKey,
+				cached.map((m) =>
+					m.userKey === targetUserKey ? { ...m, customBadges: badges } : m,
+				),
+			);
+		}
+	}
+	if (userDetailSeed && userDetailSeed.userKey === targetUserKey) {
+		userDetailSeed = { ...userDetailSeed, customBadges: badges };
+	}
+	if (runtimeRemoteSites) {
+		const bareTarget = targetUserKey.startsWith("matrix:")
+			? targetUserKey.slice(7)
+			: targetUserKey;
+		const isSelfAdminTarget =
+			targetUserKey === "waline:1" ||
+			(currentUser?.isAdmin && currentUser.userKey === targetUserKey);
+		runtimeRemoteSites = runtimeRemoteSites.map((site) => {
+			const matchSiteOwner = isSelfAdminTarget
+				? Boolean(site.isSelf)
+				: Boolean(
+						site.matrixUserId &&
+							(site.matrixUserId === targetUserKey ||
+								site.matrixUserId === bareTarget),
+					);
+			return matchSiteOwner ? { ...site, ownerCustomBadges: badges } : site;
+		});
 	}
 }
 
@@ -2933,25 +3406,7 @@ async function handleUpdateMemberBadges(
 		token,
 	);
 	if (httpOk) {
-		if (currentUser.userKey === targetUserKey) {
-			currentUser = { ...currentUser, customBadges: badges };
-			persistStoredChatUser(currentUser);
-		}
-		roomOnlineMembers = roomOnlineMembers.map((m) =>
-			m.userKey === targetUserKey ? { ...m, customBadges: badges } : m,
-		);
-		roomMentionMembers = roomMentionMembers.map((m) =>
-			m.userKey === targetUserKey ? { ...m, customBadges: badges } : m,
-		);
-		globalMemberDirectory = globalMemberDirectory.map((m) =>
-			m.userKey === targetUserKey ? { ...m, customBadges: badges } : m,
-		);
-		messages = messages.map((m) =>
-			m.userKey === targetUserKey ? { ...m, customBadges: badges } : m,
-		);
-		if (userDetailSeed && userDetailSeed.userKey === targetUserKey) {
-			userDetailSeed = { ...userDetailSeed, customBadges: badges };
-		}
+		applyMemberCustomBadges(targetUserKey, badges);
 		showNotice("头衔已更新");
 		return true;
 	}
@@ -3006,6 +3461,8 @@ function handleLoadHistory(buffer?: HistoryBuffer): Promise<boolean> {
 		beforeId: oldestId,
 		beforeUid: beforeUid || undefined,
 		beforeCreatedAt: beforeCreatedAt > 0 ? beforeCreatedAt : undefined,
+		...(buffer?.targetUid ? { targetUid: buffer.targetUid, jumpTarget: true } : {}),
+		...(buffer?.sinceCreatedAt ? { sinceCreatedAt: buffer.sinceCreatedAt, jumpTarget: true } : {}),
 	});
 	if (!ok) {
 		finishHistoryLoad();
@@ -3023,6 +3480,8 @@ async function handleLoadHistoryForJump(
 		batches: [],
 		oldest: messages[0],
 		hasMore: hasMoreHistory,
+		targetUid: target.uid,
+		sinceCreatedAt: target.since,
 	};
 	const matchesTarget = (message: ChatMessageRecord) =>
 		message.msgUid === target.uid || message.matrixEventId === target.uid;
@@ -3130,11 +3589,101 @@ function handleEndPoll(pollUid: string) {
 	sendPacket({ type: "chat:poll_end", pollUid });
 }
 
-function handleSetTopic(topic: string) {
-	if (!currentUser?.isAdmin) return;
-	const clean = topic.trim();
-	if (!clean) return;
-	sendPacket({ type: "chat:set_topic", topic: clean });
+let roomActionSeq = 0;
+const pendingRoomActions = new Map<
+	string,
+	{
+		resolve: (res: ChatRoomActionResult) => void;
+		timer: ReturnType<typeof setTimeout>;
+	}
+>();
+
+function clearPendingRoomActions(reason = "操作已取消") {
+	for (const pending of pendingRoomActions.values()) {
+		clearTimeout(pending.timer);
+		pending.resolve({ ok: false, error: reason });
+	}
+	pendingRoomActions.clear();
+}
+
+function sendRoomAction(
+	type: string,
+	payload: Record<string, unknown>,
+): Promise<ChatRoomActionResult> {
+	if (!currentUser?.isAdmin) {
+		return Promise.resolve({ ok: false, error: "仅站长可执行此操作" });
+	}
+	if (!ws || ws.readyState !== WebSocket.OPEN) {
+		return Promise.resolve({
+			ok: false,
+			error: navigator.onLine
+				? "正在连接服务器，请稍候重试"
+				: "网络已断开，无法同步更改",
+		});
+	}
+	const requestId = `room_act_${Date.now()}_${++roomActionSeq}`;
+	return new Promise((resolve) => {
+		const timer = setTimeout(() => {
+			pendingRoomActions.delete(requestId);
+			resolve({ ok: false, error: "请求超时，请稍后重试" });
+		}, 15000);
+		pendingRoomActions.set(requestId, { resolve, timer });
+		ws?.send(JSON.stringify({ type, requestId, ...payload }));
+	});
+}
+
+function handleSetTopic(topic: string): Promise<ChatRoomActionResult> {
+	const clean = topic.replace(/[\r\n]+/g, " ").trim().slice(0, 160);
+	return sendRoomAction("chat:set_topic", { topic: clean });
+}
+
+function handleSetRoomName(roomName: string): Promise<ChatRoomActionResult> {
+	const clean = roomName.replace(/[\r\n]+/g, " ").trim().slice(0, 80);
+	if (!clean) {
+		return Promise.resolve({ ok: false, error: "房间名称不能为空" });
+	}
+	return sendRoomAction("chat:set_room_name", { roomName: clean });
+}
+
+function handleSetRoomAvatar(avatar: string): Promise<ChatRoomActionResult> {
+	const clean = avatar.trim().slice(0, 400);
+	return sendRoomAction("chat:set_room_avatar", { avatar: clean });
+}
+
+function handleSetRoomJoinRule(
+	joinRule: ChatRoomJoinRule,
+): Promise<ChatRoomActionResult> {
+	return sendRoomAction("chat:set_room_join_rule", { joinRule });
+}
+
+function handleSetRoomHistoryVisibility(
+	historyVisibility: ChatRoomHistoryVisibility,
+): Promise<ChatRoomActionResult> {
+	return sendRoomAction("chat:set_room_history_visibility", {
+		historyVisibility,
+	});
+}
+
+function handleSetRoomGuestAccess(
+	guestAccess: ChatRoomGuestAccess,
+): Promise<ChatRoomActionResult> {
+	return sendRoomAction("chat:set_room_guest_access", { guestAccess });
+}
+
+function handleSetRoomCanonicalAlias(
+	canonicalAlias: string,
+	altAliases?: string[],
+): Promise<ChatRoomActionResult> {
+	return sendRoomAction("chat:set_room_canonical_alias", {
+		canonicalAlias: canonicalAlias.trim(),
+		...(altAliases ? { altAliases } : {}),
+	});
+}
+
+function handleSetRoomPowerLevels(
+	patch: ChatRoomPowerLevelPatch,
+): Promise<ChatRoomActionResult> {
+	return sendRoomAction("chat:set_room_power_levels", { patch });
 }
 
 function handleCreatePoll(
@@ -3177,8 +3726,10 @@ function handleEnqueueTrack(track: ChatMusicTrack, anchor?: HTMLElement): Promis
 	return sendSongRequest(track, { anchor });
 }
 
-let sharingMusicTrackKey = "";
-let mutedRoomAudioByPreview = false;
+let shareRoomRevision = 0;
+const sharingTracks = new Set<string>();
+const shareReceipts = new Map<string, (received: boolean) => void>();
+let retryShare = $state<(() => void) | null>(null);
 
 $effect(() => {
 	if (typeof window === "undefined") return;
@@ -3186,26 +3737,14 @@ $effect(() => {
 		const playing = Boolean(
 			(event as CustomEvent<{ playing?: boolean }>).detail?.playing,
 		);
-		if (!chatAudio) return;
 		if (playing) {
-			if (!chatAudio.muted && !chatAudio.paused) {
-				chatAudio.muted = true;
-				mutedRoomAudioByPreview = true;
-			}
-		} else if (mutedRoomAudioByPreview) {
-			mutedRoomAudioByPreview = false;
-			if (isListeningIntent) {
-				chatAudio.muted = false;
-			}
+			musicPanelRef?.pauseListeningControl?.();
 		}
 	};
 	window.addEventListener("lx-chat-music-preview-state", onPreviewState);
 	return () => {
 		window.removeEventListener("lx-chat-music-preview-state", onPreviewState);
-		if (mutedRoomAudioByPreview && chatAudio) {
-			mutedRoomAudioByPreview = false;
-			chatAudio.muted = false;
-		}
+		privateMusic.resetSessionState();
 	};
 });
 async function handleShareMusicTrack(track: ChatMusicTrack): Promise<boolean> {
@@ -3213,34 +3752,56 @@ async function handleShareMusicTrack(track: ChatMusicTrack): Promise<boolean> {
 		openAuthModal();
 		return false;
 	}
-	const key = track.id || `${track.title}:${track.artist}`;
-	if (sharingMusicTrackKey === key) return false;
-	sharingMusicTrackKey = key;
-	showNotice(`正在准备分享《${track.title}》...`, "default");
+	const room = currentRoom;
+	const auth = currentAuth;
+	const socket = ws;
+	const key = JSON.stringify([room, currentUser.userKey, track.id || [track.title, track.artist]]);
+	const revision = shareRoomRevision;
+	const stillHere = () => !isUnmounted && revision === shareRoomRevision && room === currentRoom && auth === currentAuth && socket === ws;
+	if (sharingTracks.has(key)) return false;
+	sharingTracks.add(key);
+	showNotice(`正在准备分享《${track.title}》`, "share");
+	const slow = window.setTimeout(() => {
+		if (stillHere()) showNotice(`正在为《${track.title}》查找并准备可试听的音频`, "share");
+	}, 3200);
+	let receiptKey = "";
+	let receiptTimer: number | undefined;
 	try {
-		const { content, hasSharedAudio } = await buildMusicSharePayload({
-			chatServerUrl: normalizedChatServer,
-			auth: currentAuth ?? undefined,
-			track,
+		const content = await buildMusicSharePayload({ chatServerUrl: normalizedChatServer, auth: auth ?? undefined, track });
+		if (!stillHere()) return false;
+		window.clearTimeout(slow);
+		const card = parseLxShareCard(content);
+		if (card?.kind !== "music" || !card.sharedAudioUrl) throw new Error("暂时没能生成可试听的分享链接");
+		const nextKey = JSON.stringify([room, card.sharedAudioUrl]);
+		if (shareReceipts.has(nextKey)) return false;
+		receiptKey = nextKey;
+		const receipt = new Promise<boolean | null>(resolve => {
+			shareReceipts.set(receiptKey, resolve);
+			receiptTimer = window.setTimeout(() => resolve(null), 6000);
 		});
-		const sent = handleSendMessage(content, [], []);
-		if (!sent) {
-			showNotice("发送失败，聊天连接暂时不可用，请重试", "error");
+		if (!handleSendMessage(content, [], [])) throw new Error("聊天连接暂时不可用");
+		const received = await receipt;
+		if (!stillHere()) return false;
+		if (received === false) throw new Error("分享音频已失效，请重试");
+		if (received === null) {
+			showNotice("没有收到聊天室的发送回执，请先查看消息记录", "default");
 			return false;
 		}
-		showNotice(
-			hasSharedAudio
-				? `已分享《${track.title}》到聊天室（7 天直链有效）`
-				: `已分享《${track.title}》到聊天室`,
-			"success",
-		);
+		showNotice(`已分享《${track.title}》到聊天室`, "share");
 		return true;
 	} catch (error) {
-		console.warn("Unable to share music track", error);
-		showNotice("分享歌曲失败，请稍后重试", "error");
+		if (stillHere()) {
+			const reason = error instanceof Error ? error.message : "暂时没能准备好音频";
+			showNotice(`《${track.title}》还没发出。${reason}`, "default", () => {
+				if (stillHere()) void handleShareMusicTrack(track);
+			});
+		}
 		return false;
 	} finally {
-		if (sharingMusicTrackKey === key) sharingMusicTrackKey = "";
+		window.clearTimeout(slow);
+		window.clearTimeout(receiptTimer);
+		shareReceipts.delete(receiptKey);
+		sharingTracks.delete(key);
 	}
 }
 
@@ -3264,7 +3825,7 @@ async function sendSongRequest(
 		return false;
 	}
 	const room = currentRoom;
-	const requestId = crypto.randomUUID();
+	const requestId = createChatRequestId();
 	return new Promise<boolean>((resolve) => {
 		const reportUnsent = (message: string) => {
 			if (room !== currentRoom) return;
@@ -3277,7 +3838,8 @@ async function sendSongRequest(
 			if (!waiting) timer = window.setTimeout(() => {
 				finish(false);
 				reportUnsent("点歌未收到回应，请先查看待播队列");
-			}, 15_000);
+				recordMusicEvent("enqueue-timeout", requestId, { room });
+			}, 43_000);
 		};
 		const finish = (ok: boolean) => {
 			window.clearTimeout(timer);
@@ -3310,12 +3872,17 @@ async function sendSongRequest(
 			},
 		};
 		try {
-			if (sendPacket(packet)) return;
+			if (sendPacket(packet)) {
+				recordMusicEvent("enqueue-sent", requestId, { room, title: track?.title ?? "",
+					artist: track?.artist ?? "", sourceId: track?.sourceId ?? "", playlistId: track?.playlistId ?? randomPlaylistId ?? "" });
+				return;
+			}
 		} catch (error) {
 			console.warn("Unable to send song request", error);
 		}
 		finish(false);
 		reportUnsent("连接暂时不可用，请重试");
+		recordMusicEvent("enqueue-not-sent", requestId, { room });
 	});
 }
 
@@ -3850,6 +4417,7 @@ onMount(() => {
 		window.removeEventListener("touchstart", resetIdleTimer);
 		mobileLayoutQuery.removeEventListener("change", handleMobileLayoutChange);
 		clearReconnectTimer();
+		resetStatusUpdate();
 		if (noticeTimer !== null) window.clearTimeout(noticeTimer);
 		if (skipPendingTimer !== null) window.clearTimeout(skipPendingTimer);
 		clearRotationAction();
@@ -3933,7 +4501,7 @@ onMount(() => {
         selfMuted={mobilePlaybackStatus.isMuted}
         connectionState={connectionState}
         isWindowFocused={isEffectiveFocused}
-        interconnectSites={interconnectSites}
+        interconnectSites={effectiveInterconnectSites}
         desktopNotificationEnabled={desktopNotificationEnabled}
         desktopNotificationMode={desktopNotificationMode}
         desktopNotificationPermission={desktopNotificationPermission}
@@ -3978,7 +4546,7 @@ onMount(() => {
           roomId={currentRoom}
           roomName={activeMeta.name}
           roomSubtitle={activeMeta.subtitle}
-          roomAvatar={roomAvatars[currentRoom] || activeMeta.avatar || (currentRoom !== "interconnect" ? siteAvatar : "")}
+          roomAvatar={roomAvatars[currentRoom] || activeMeta.avatar || (!isInterconnectRoom(currentRoom) ? siteAvatar : "")}
           inputBgUrl={panelBgReady ? effectivePanelBgUrls.input : ""}
           failedInputBg={failedPanelBg.input}
           onInputBgError={() => { failedPanelBg = { ...failedPanelBg, input: true }; }}
@@ -4006,7 +4574,6 @@ onMount(() => {
           onVoteSkip={handleVoteSkip}
           onPlayQueued={handlePlayQueued}
           onEnqueueTrack={handleEnqueueTrack}
-          onShareMusicTrack={handleShareMusicTrack}
           onFavoriteChanged={() => {
             playlistRefreshSeq += 1;
           }}
@@ -4032,12 +4599,14 @@ onMount(() => {
           chatServerUrl={normalizedChatServer}
           mentionEvent={mentionEvent}
           showInterconnect={showInterconnect}
-          isInterconnectRoom={currentRoom === "interconnect" || currentRoom === "lobby"}
-          interconnectSites={interconnectSites}
+          isInterconnectRoom={isInterconnectRoom(currentRoom)}
+          interconnectSites={effectiveInterconnectSites}
           totalChatterCount={totalChatterCount}
           pinnedUids={pinnedUids}
           pinnedDetails={pinnedDetails}
           activeThreads={activeThreads}
+          recentMentions={recentMentions}
+          recentShares={recentShares}
           roomTopic={roomTopic}
           typingUsers={typingUsers}
           readReceipts={readReceipts}
@@ -4050,6 +4619,7 @@ onMount(() => {
           onOpenPollModal={() => (showPollCreateModal = true)}
           onCreatePoll={handleCreatePoll}
           onTyping={handleTyping}
+          onOpenRoomInfo={() => (showRoomInfoModal = true)}
           onToggleInterconnect={() => {
             showInterconnect = !showInterconnect;
           }}
@@ -4085,7 +4655,7 @@ onMount(() => {
 
       <ChatInterconnectPopover
         open={showInterconnect}
-        sites={interconnectSites}
+        sites={effectiveInterconnectSites}
         onClose={() => (showInterconnect = false)}
       />
     </div>
@@ -4158,7 +4728,7 @@ onMount(() => {
         onPlaybackStatusChange={(status) => {
           mobilePlaybackStatus = status;
           const listening = Boolean(status.listenIntent && !status.isMuted && status.audioStatus !== "blocked");
-          if (listening && !mutedRoomAudioByPreview && typeof window !== "undefined") {
+          if (listening && typeof window !== "undefined") {
             window.dispatchEvent(new CustomEvent("lx-chat-music-preview-stop"));
           }
           const listenKey = currentRoom + ":" + listening;
@@ -4181,7 +4751,6 @@ onMount(() => {
             return;
           }
           sendPacket({ type: "music:remove", uid });
-          showNotice("已从待播队列中移除", "success");
         }}
         onRemoveRotationTrack={(track) => {
           if (!currentUser) {
@@ -4193,16 +4762,13 @@ onMount(() => {
             entryId: track.entryId,
             trackId: track.id,
           });
-          showNotice(`已跳过这轮播放《${track.title}》`, "success");
         }}
         onShuffleRotation={() => {
           if (!currentUser) {
             openAuthModal();
             return;
           }
-          if (sendPacket({ type: "music:shuffle_rotation" })) {
-            showNotice("已重新洗牌轮播队列", "success");
-          }
+          sendPacket({ type: "music:shuffle_rotation" });
         }}
         onPlayQueued={handlePlayQueued}
         onPlayRotationTrack={handlePlayRotationTrack}
@@ -4233,19 +4799,24 @@ onMount(() => {
     </div>
   </div>
 
-  {#if (showProfileModal && !ChatProfileModalComp) || (showUserDetailModal && !ChatUserDetailModalComp) || (showAuthModal && !ChatAuthModalComp) || (showPollCreateModal && !ChatPollCreateModalComp)}
+  {#if (showProfileModal && !ChatProfileModalComp) || (showUserDetailModal && !ChatUserDetailModalComp) || (showAuthModal && !ChatAuthModalComp) || (showPollCreateModal && !ChatPollCreateModalComp) || (showRoomInfoModal && !ChatRoomInfoModalComp)}
     <ChatModal
       open={true}
-      title={showAuthModal ? "登录" : showPollCreateModal ? "发起投票" : showProfileModal ? "编辑资料" : "用户资料"}
-      topPriority={showAuthModal}
+      title={showAuthModal ? "登录" : showPollCreateModal ? "发起投票" : showProfileModal ? "编辑资料" : showRoomInfoModal ? "房间信息" : "成员名片"}
+      size={showUserDetailModal ? "lg" : showProfileModal ? "md" : showRoomInfoModal ? "md" : "sm"}
+      mobile="full"
+      fillHeightOnDesktop={showUserDetailModal || showRoomInfoModal}
+      dialogClass={showUserDetailModal ? "chat-user-detail-dialog" : showRoomInfoModal ? "chat-room-info-dialog" : ""}
+      topPriority={showAuthModal || showUserDetailModal}
       onClose={() => {
         showAuthModal = false;
         showPollCreateModal = false;
         showProfileModal = false;
         showUserDetailModal = false;
+        showRoomInfoModal = false;
       }}
     >
-      <div class="flex items-center justify-center gap-2 py-10 text-sm text-[var(--chat-meta-color)]" role="status">
+      <div class="flex-1 min-h-0 flex items-center justify-center gap-2 py-10 text-sm text-[var(--chat-meta-color)]" role="status">
         <svg class="w-5 h-5 animate-spin" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="2" opacity="0.25"/><path d="M12 3a9 9 0 0 1 9 9" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
         <span>正在加载...</span>
       </div>
@@ -4301,7 +4872,7 @@ onMount(() => {
             {/if}
           </p>
         </div>
-        <button type="button" class="chat-queue-icon-btn shrink-0" aria-label="关闭版本选择" disabled={rotationAction?.pending} onclick={closeRotationOffer}>
+        <button type="button" class="chat-queue-icon-btn chat-version-close-btn shrink-0" aria-label="关闭版本选择" disabled={rotationAction?.pending} onclick={closeRotationOffer}>
           <svg class="size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
             <path d="m6 6 12 12M18 6 6 18" />
           </svg>
@@ -4374,6 +4945,8 @@ onMount(() => {
       notificationNeedsMigration={pushNeedsMigration}
       onTestNotification={sendTestPush}
       onSave={handleUpdateProfile}
+      pendingStatus={pendingStatusUpdate?.status}
+      {statusSyncMessage}
       onClose={() => (showProfileModal = false)}
       onLogout={handleLogout}
     />
@@ -4390,7 +4963,7 @@ onMount(() => {
       onlineMembers={onlineMembers}
       messages={messages}
       musicHistoryLogs={musicState?.historyLogs ?? []}
-      interconnectSites={interconnectSites}
+      interconnectSites={effectiveInterconnectSites}
       walineToken={walineToken}
       onToast={showNotice}
       onClose={() => (showUserDetailModal = false)}
@@ -4432,10 +5005,45 @@ onMount(() => {
     />
   {/if}
 
+  <!-- 房间基本信息弹窗（顶级外层，免受 .chat-mobile-stage 高斯模糊影响） -->
+  {#if ChatRoomInfoModalComp}
+    <ChatRoomInfoModalComp
+      open={showRoomInfoModal}
+      roomId={currentRoom}
+      roomName={activeMeta.name}
+      matrixRoomName={matrixRoomNames[currentRoom] || (isInterconnectRoom(currentRoom) ? "互联聊天室" : activeMeta.name)}
+      roomAvatar={roomAvatars[currentRoom] || activeMeta.avatar || (!isInterconnectRoom(currentRoom) ? siteAvatar : "")}
+      roomTopic={roomTopic}
+      roomMeta={roomMetaByRoom[currentRoom] ?? null}
+      isAdmin={Boolean(currentUser?.isAdmin)}
+      chatServerUrl={normalizedChatServer}
+      auth={currentAuth}
+      interconnectSites={effectiveInterconnectSites}
+      roomOnlineCount={roomOnlineMembers.length}
+      externalOnlineCount={externalOnlineCount}
+      observerCount={observers.length}
+      interconnectSitesCount={effectiveInterconnectSites.length}
+      onClose={() => (showRoomInfoModal = false)}
+      onOpenInterconnectSites={() => {
+        showRoomInfoModal = false;
+        showInterconnect = true;
+      }}
+      onSetRoomName={handleSetRoomName}
+      onSetTopic={handleSetTopic}
+      onSetRoomAvatar={handleSetRoomAvatar}
+      onSetRoomJoinRule={handleSetRoomJoinRule}
+      onSetRoomHistoryVisibility={handleSetRoomHistoryVisibility}
+      onSetRoomGuestAccess={handleSetRoomGuestAccess}
+      onSetRoomCanonicalAlias={handleSetRoomCanonicalAlias}
+      onSetRoomPowerLevels={handleSetRoomPowerLevels}
+      onNotify={showNotice}
+    />
+  {/if}
+
   <!-- 全局底部悬浮提示气泡（挂载至 body 顶层，避免被弹窗/抽屉/壁纸遮挡） -->
   <div
     use:placeGlobalToast
-    class="fixed bottom-8 left-1/2 -translate-x-1/2 z-[2147483647] px-4 py-2.5 rounded-xl text-white text-xs sm:text-sm font-medium shadow-2xl backdrop-blur-md transition-all duration-300 max-w-[90vw] text-center border pointer-events-none select-none inline-flex items-center gap-2 {noticeTone === 'error' ? 'bg-red-600/95 dark:bg-red-600/90 border-red-400/50 shadow-red-950/35' : noticeTone === 'success' ? 'bg-emerald-600/95 dark:bg-emerald-600/90 border-emerald-400/50 shadow-emerald-950/35' : 'bg-black/85 dark:bg-neutral-800/90 border-white/10'} {noticeVisible ? 'opacity-100 translate-y-0 scale-100' : 'opacity-0 translate-y-2 scale-95'}"
+    class="fixed bottom-8 left-1/2 -translate-x-1/2 z-[2147483647] px-4 py-2.5 rounded-xl text-white text-xs sm:text-sm font-medium shadow-2xl backdrop-blur-md transition-all duration-300 max-w-[90vw] text-center border pointer-events-none select-none inline-flex items-center gap-2 {noticeTone === 'error' ? 'bg-red-600/95 dark:bg-red-600/90 border-red-400/50 shadow-red-950/35' : noticeTone === 'success' ? 'bg-emerald-600/95 dark:bg-emerald-600/90 border-emerald-400/50 shadow-emerald-950/35' : noticeTone === 'share' ? 'bg-amber-500/95 dark:bg-amber-500/90 border-amber-300/60 shadow-amber-950/35' : 'bg-black/85 dark:bg-neutral-800/90 border-white/10'} {noticeVisible ? 'opacity-100 translate-y-0 scale-100' : 'opacity-0 translate-y-2 scale-95'}"
     role="status"
     aria-live="polite"
     aria-hidden={!noticeVisible}
@@ -4451,7 +5059,18 @@ onMount(() => {
         <circle cx="12" cy="12" r="10" />
         <path d="m9 12 2 2 4-4" />
       </svg>
+    {:else if noticeTone === "share"}
+      <svg class="w-4 h-4 shrink-0 text-amber-50" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <circle cx="18" cy="5" r="3" />
+        <circle cx="6" cy="12" r="3" />
+        <circle cx="18" cy="19" r="3" />
+        <line x1="8.59" y1="13.51" x2="15.42" y2="17.49" />
+        <line x1="15.41" y1="6.51" x2="8.59" y2="10.49" />
+      </svg>
     {/if}
     <span>{noticeText}</span>
+    {#if noticeVisible && retryShare}
+      <button type="button" class="pointer-events-auto cursor-pointer underline" onclick={retryShare}>重试</button>
+    {/if}
   </div>
 </div>

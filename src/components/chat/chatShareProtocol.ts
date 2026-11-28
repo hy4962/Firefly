@@ -1,5 +1,6 @@
 export const LX_ARTICLE_SHARE_TAG = "[LX:文章分享]";
 export const LX_MOMENT_SHARE_TAG = "[LX:动态分享]";
+export const LX_FRIEND_SHARE_TAG = "[LX:友链分享]";
 export const LX_MUSIC_SHARE_TAG = "[LX:音乐分享]";
 
 export interface ChatArticleShareData {
@@ -17,6 +18,15 @@ export interface ChatMomentShareData {
 	content: string;
 	url: string;
 	cover?: string;
+	host: string;
+}
+
+export interface ChatFriendShareData {
+	kind: "friend";
+	name: string;
+	description: string;
+	url: string;
+	avatar?: string;
 	host: string;
 }
 
@@ -41,7 +51,17 @@ export interface ChatMusicShareData {
 export type ChatShareData =
 	| ChatArticleShareData
 	| ChatMomentShareData
+	| ChatFriendShareData
 	| ChatMusicShareData;
+
+export function parseLxShareCard(raw: string): ChatShareData | null {
+	return (
+		parseLxArticleShare(raw) ??
+		parseLxMomentShare(raw) ??
+		parseLxFriendShare(raw) ??
+		parseLxMusicShare(raw)
+	);
+}
 
 export function extractHostname(rawUrl: string): string {
 	try {
@@ -177,6 +197,123 @@ export function parseLxMomentShare(raw: string): ChatMomentShareData | null {
 	};
 }
 
+function isHttpOrRootPath(raw: string): boolean {
+	return (
+		raw.startsWith("http://") ||
+		raw.startsWith("https://") ||
+		raw.startsWith("/")
+	);
+}
+
+/**
+ * 解析 [LX:友链分享]
+ * 优先从末尾隐藏注释 <!--lx-friend:...--> 读取完整结构化字段（含 desc、avatar）；
+ * 兼容 3 行引用（> 名称 / > 链接 / > 头像）与 4 行引用（> 名称 / > 简介 / > 链接 / > 头像）。
+ */
+export function parseLxFriendShare(raw: string): ChatFriendShareData | null {
+	const text = String(raw || "")
+		.replace(/^\uFEFF/, "")
+		.trim();
+	if (!text) return null;
+
+	const lines = text.split(/\r?\n/);
+	if (String(lines[0] || "").trim() !== LX_FRIEND_SHARE_TAG) return null;
+
+	const commentMatch = text.match(/<!--\s*lx-friend:([A-Za-z0-9_-]+)\s*-->/);
+	if (commentMatch?.[1]) {
+		try {
+			const parsed = JSON.parse(decodeBase64UrlUtf8(commentMatch[1])) as Record<
+				string,
+				unknown
+			>;
+			const url =
+				typeof parsed.url === "string" ? parsed.url.trim() : "";
+			if (url && isHttpOrRootPath(url)) {
+				const name =
+					typeof parsed.name === "string" && parsed.name.trim()
+						? parsed.name.trim()
+						: extractHostname(url) || "友链分享";
+				const description =
+					typeof parsed.desc === "string"
+						? parsed.desc.trim()
+						: typeof parsed.description === "string"
+							? parsed.description.trim()
+							: "";
+				const avatarRaw =
+					typeof parsed.avatar === "string" ? parsed.avatar.trim() : "";
+				const avatar = avatarRaw
+					? cleanShareCoverUrl(avatarRaw) || undefined
+					: undefined;
+				return {
+					kind: "friend",
+					name,
+					description,
+					url,
+					avatar,
+					host: extractHostname(url),
+				};
+			}
+		} catch {
+			// Fall back to quoted lines
+		}
+	}
+
+	const quotes = parseLxQuotedLines(raw, LX_FRIEND_SHARE_TAG);
+	if (!quotes || quotes.length < 2) return null;
+
+	const name = quotes[0] || "友链分享";
+	let description = "";
+	let rawUrl = "";
+	let avatar: string | undefined;
+
+	if (isHttpOrRootPath(quotes[1] || "")) {
+		rawUrl = quotes[1];
+		avatar = quotes[2] ? cleanShareCoverUrl(quotes[2]) || undefined : undefined;
+	} else if (quotes.length >= 3 && isHttpOrRootPath(quotes[2] || "")) {
+		description = quotes[1] || "";
+		rawUrl = quotes[2];
+		avatar = quotes[3] ? cleanShareCoverUrl(quotes[3]) || undefined : undefined;
+	} else {
+		return null;
+	}
+
+	return {
+		kind: "friend",
+		name,
+		description,
+		url: rawUrl,
+		avatar,
+		host: extractHostname(rawUrl),
+	};
+}
+
+/**
+ * 组装 [LX:友链分享] 文本
+ */
+export function formatLxFriendShare(data: {
+	name: string;
+	description?: string;
+	url: string;
+	avatar?: string;
+}): string {
+	const name = (data.name || "").trim() || "友链分享";
+	const description = (data.description || "").trim();
+	const url = (data.url || "").trim();
+	const avatar = (data.avatar || "").trim();
+
+	const lines = [LX_FRIEND_SHARE_TAG, `> ${name}`, `> ${url}`];
+	if (avatar) {
+		lines.push(`> ${avatar}`);
+	}
+	if (description) {
+		const encoded = encodeBase64UrlUtf8(
+			JSON.stringify({ name, desc: description, url, ...(avatar ? { avatar } : {}) }),
+		);
+		lines.push(`<!--lx-friend:${encoded}-->`);
+	}
+	return lines.join("\n");
+}
+
 /**
  * 组装 [LX:文章分享] 文本
  */
@@ -247,6 +384,7 @@ function decodeBase64UrlUtf8(encoded: string): string {
 }
 
 export function inferMusicSourcePageUrl(data: {
+	sourceTrackId?: string;
 	url?: string;
 	sourceUrl?: string;
 	provider?: string;
@@ -259,14 +397,16 @@ export function inferMusicSourcePageUrl(data: {
 		return direct;
 	}
 	const platform = (data.sourcePlatform || data.provider || "").toLowerCase();
-	const rawId = (data.sourceId || data.id || "").replace(/^[a-z_]+:/i, "").trim();
+	const rawId = (data.sourceTrackId || data.sourceId || data.id || "").replace(/^[a-z_]+:/i, "").trim();
 	if (!rawId) return "";
-	if (platform === "qq" || platform === "tencent") {
+	if (platform === "qq" || platform === "qqmusic" || platform === "tencent") {
 		return `https://y.qq.com/n/ryqq/songDetail/${encodeURIComponent(rawId)}`;
 	}
 	if (platform === "netease" || platform === "ncm") {
 		return `https://music.163.com/#/song?id=${encodeURIComponent(rawId)}`;
 	}
+	if (platform === "applemusic" && /^\d+$/.test(rawId)) return "https://music.apple.com/song/" + rawId;
+	if (platform === "spotify" && /^[a-zA-Z0-9]+$/.test(rawId)) return "https://open.spotify.com/track/" + rawId;
 	if (platform === "youtube" || platform === "yt") {
 		return `https://www.youtube.com/watch?v=${encodeURIComponent(rawId)}`;
 	}
@@ -397,8 +537,12 @@ export function parseLxMusicShare(raw: string): ChatMusicShareData | null {
 			url = urlMatch[0].trim();
 			continue;
 		}
-		if (!album) {
-			album = line.replace(/^💽\s*/, "").trim() || undefined;
+		if (!album && (line.startsWith("> 💽") || line.startsWith("💽"))) {
+			const rawAlbum = line.replace(/^>?\s*💽\s*/, "").trim();
+			if (rawAlbum) {
+				const parts = rawAlbum.split(/\s*·\s*/);
+				album = parts[0]?.trim() || undefined;
+			}
 		}
 	}
 
@@ -506,67 +650,36 @@ export async function buildMusicSharePayload(params: {
 		url?: string;
 		durationSec?: number;
 	};
-}): Promise<{ content: string; hasSharedAudio: boolean }> {
+}): Promise<string> {
 	const { chatServerUrl, auth, track } = params;
-	const base = (chatServerUrl || "").replace(/\/+$/, "");
-
-	let sharedAudioUrl = "";
-	let sharedExpiresAt = 0;
-	let enrichedTrack = { ...track };
-
-	if (base && auth?.token?.trim()) {
-		try {
-			const headers: Record<string, string> = {
-				"Content-Type": "application/json",
-				Authorization: `Bearer ${auth.token.trim()}`,
-				"X-Auth-Kind": auth.kind,
-			};
-			const resp = await fetch(`${base}/api/music/share`, {
-				method: "POST",
-				headers,
-				body: JSON.stringify({ track }),
-			});
-			if (resp.ok) {
-				const json = (await resp.json().catch(() => null)) as {
-					ok?: boolean;
-					sharedAudioUrl?: string;
-					expiresAt?: number;
-					track?: {
-						id?: string;
-						provider?: string;
-						sourceId?: string;
-						title?: string;
-						artist?: string;
-						album?: string;
-						cover?: string;
-						durationSec?: number;
-					} | null;
-				} | null;
-				if (json?.ok) {
-					sharedAudioUrl = json.sharedAudioUrl || "";
-					sharedExpiresAt = json.expiresAt || 0;
-					if (json.track) {
-						enrichedTrack = {
-							...enrichedTrack,
-							id: json.track.id || enrichedTrack.id,
-							provider: json.track.provider || enrichedTrack.provider,
-							sourceId: json.track.sourceId || enrichedTrack.sourceId,
-							cover: enrichedTrack.cover || json.track.cover,
-							durationSec:
-								enrichedTrack.durationSec || json.track.durationSec,
-						};
-					}
-				}
-			}
-		} catch {
-			// Graceful fallback without 7-day audio URL
-		}
+	const base = chatServerUrl.replace(/\/+$/, "");
+	if (!base || !auth?.token?.trim()) throw new Error("请重新连接聊天室后再分享");
+	let response: Response;
+	try {
+		response = await fetch(base + "/api/music/share", {
+			method: "POST",
+			headers: { "Content-Type": "application/json", Authorization: "Bearer " + auth.token.trim(), "X-Auth-Kind": auth.kind },
+			body: JSON.stringify({ track }),
+			signal: AbortSignal.timeout(46_000),
+		});
+	} catch {
+		throw new Error("暂时没能准备好音频");
 	}
-
-	const content = formatLxMusicShare({
-		...enrichedTrack,
-		sharedAudioUrl,
-		sharedExpiresAt,
+	const result = await response.json().catch(() => null);
+	if (!response.ok || !result?.ok) throw new Error(result?.error || "暂时没能准备好音频");
+	const url = new URL(result.sharedAudioUrl || "/", base);
+	if (url.origin !== new URL(base).origin || !/^\/api\/music\/shared\/[a-f0-9]{16}\.(?:mp3|m4a|flac|ogg|webm)$/i.test(url.pathname) ||
+		!(result.size > 0) || !(result.expiresAt > Date.now())) throw new Error("暂时没能生成可试听的分享链接");
+	return formatLxMusicShare({
+		...track,
+		sourceUrl: inferMusicSourcePageUrl(track),
+		id: result.track?.id || track.id,
+		provider: result.track?.provider || track.provider,
+		sourceId: result.track?.sourceId || track.sourceId,
+		album: result.track?.album || track.album,
+		cover: track.cover || result.track?.cover,
+		durationSec: result.track?.durationSec || track.durationSec,
+		sharedAudioUrl: url.href,
+		sharedExpiresAt: result.expiresAt,
 	});
-	return { content, hasSharedAudio: Boolean(sharedAudioUrl) };
 }

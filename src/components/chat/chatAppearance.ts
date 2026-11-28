@@ -1,4 +1,4 @@
-import { chatConfig } from "@/config";
+import { chatConfig, siteConfig } from "@/config";
 import type {
 	ChatPanelBgFit,
 	ChatPanelSlot,
@@ -44,7 +44,7 @@ export interface ChatAppearanceSettings {
 
 export const CHAT_APPEARANCE_STORAGE_KEY = "fireflyChatAppearance";
 export const SHOW_MUSIC_NOTICES_STORAGE_KEY = "lengxi_chat_show_music_notices";
-export const DEFAULT_CHAT_HUE = 175;
+export const DEFAULT_CHAT_HUE = siteConfig.themeColor.hue;
 export const DEFAULT_CHAT_WALLPAPER_OPACITY = 0.2;
 const IS_DEV_ENV = import.meta.env.DEV;
 
