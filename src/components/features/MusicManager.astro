@@ -654,6 +654,9 @@ const managerConfigStr = JSON.stringify({
             };
         },
         togglePlay: togglePlay,
+        stop: function () {
+            try { audio.pause(); } catch (_) {}
+        },
         playNext: function () { playNext(false); },
         playPrev: playPrev,
         cyclePlayMode: cyclePlayMode,

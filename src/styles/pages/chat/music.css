@@ -1,0 +1,1632 @@
+/* ==========================================================================
+   7. 右侧点歌台与歌词视窗
+   ========================================================================== */
+.chat-music-search {
+	width: 100%;
+	border: 1px solid var(--chat-divider-color);
+	border-radius: var(--radius-full);
+	padding: 0.45rem 2rem 0.45rem 2.15rem;
+	font-size: 0.8125rem;
+	background: color-mix(in oklch, var(--card-bg) 62%, transparent);
+	color: var(--deep-text);
+	outline: none;
+	transition: border-color 180ms ease, box-shadow 180ms ease, background-color 180ms ease;
+}
+
+html[data-chat-page]:is(.dark:not([data-chat-scheme="light"]), [data-chat-scheme="dark"]) :is(#chat-page, #chat-modal-layer) .chat-music-search {
+	color: rgba(255, 255, 255, 0.9);
+}
+
+.chat-music-search::placeholder {
+	color: var(--chat-meta-color);
+}
+
+.chat-music-search:focus {
+	border-color: var(--primary);
+	background: color-mix(in oklch, var(--card-bg) 88%, transparent);
+	box-shadow: 0 0 0 3px oklch(0.70 0.14 var(--hue) / 0.14);
+}
+
+.chat-music-search.is-immersive {
+	background: transparent;
+	border-color: transparent;
+}
+
+.chat-music-search.is-immersive:hover,
+.chat-music-search.is-immersive:not(:placeholder-shown) {
+	background: color-mix(in oklch, var(--card-bg) 62%, transparent);
+	border-color: var(--chat-divider-color);
+}
+
+.chat-music-search.is-immersive:focus {
+	border-color: var(--primary);
+	background: color-mix(in oklch, var(--card-bg) 88%, transparent);
+}
+
+.chat-music-search.is-focus-reveal {
+	background: transparent;
+	border-color: transparent;
+}
+
+.chat-music-search.is-focus-reveal:not(:placeholder-shown) {
+	background: color-mix(in oklch, var(--card-bg) 62%, transparent);
+	border-color: var(--chat-divider-color);
+}
+
+.chat-music-search.is-focus-reveal:focus {
+	border-color: var(--primary);
+	background: color-mix(in oklch, var(--card-bg) 88%, transparent);
+}
+
+.chat-playlist-input {
+	width: 100%;
+	border: 1px solid var(--chat-divider-color);
+	border-radius: 0.625rem;
+	padding: 0.42rem 0.65rem;
+	font-size: 0.75rem;
+	line-height: 1.35;
+	background: color-mix(in oklch, var(--card-bg) 68%, transparent);
+	color: var(--deep-text);
+	outline: none;
+	transition: border-color 180ms ease, box-shadow 180ms ease, background-color 180ms ease;
+}
+
+html[data-chat-page]:is(.dark:not([data-chat-scheme="light"]), [data-chat-scheme="dark"]) :is(#chat-page, #chat-modal-layer) .chat-playlist-input {
+	color: rgba(255, 255, 255, 0.9);
+}
+
+.chat-playlist-input::placeholder {
+	font-size: 0.72rem;
+	color: var(--chat-meta-color);
+	opacity: 0.85;
+}
+
+.chat-playlist-input:focus {
+	border-color: var(--primary);
+	background: color-mix(in oklch, var(--card-bg) 92%, transparent);
+	box-shadow: 0 0 0 3px oklch(0.70 0.14 var(--hue) / 0.14);
+}
+
+.chat-tooltip-wrap,
+.chat-playlist-action-wrap {
+	position: relative;
+	display: inline-flex;
+}
+
+.chat-playlist-icon-btn {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 1.85rem;
+	height: 1.85rem;
+	border-radius: 0.55rem;
+	border: 1px solid var(--chat-divider-color);
+	background: color-mix(in oklch, var(--card-bg) 62%, transparent);
+	color: var(--chat-meta-color);
+	cursor: pointer;
+	transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease, transform 120ms ease;
+}
+
+.chat-playlist-icon-btn:hover:not(:disabled) {
+	background: var(--btn-regular-bg-hover);
+	color: var(--deep-text);
+	border-color: color-mix(in oklch, var(--primary) 35%, transparent);
+}
+
+.chat-playlist-icon-btn:active:not(:disabled) {
+	transform: scale(0.94);
+}
+
+.chat-playlist-icon-btn:disabled {
+	opacity: 0.45;
+	cursor: not-allowed;
+}
+
+.chat-playlist-icon-btn.is-active {
+	background: color-mix(in oklch, var(--primary) 16%, transparent);
+	border-color: color-mix(in oklch, var(--primary) 42%, transparent);
+	color: var(--chat-accent-text);
+}
+
+.chat-playlist-icon-btn.is-danger {
+	color: #ef4444;
+}
+
+.chat-playlist-icon-btn.is-danger:hover:not(:disabled) {
+	background: color-mix(in oklch, #ef4444 12%, transparent);
+	border-color: color-mix(in oklch, #ef4444 40%, transparent);
+	color: #ef4444;
+}
+
+.chat-playlist-icon-btn.is-danger-confirm {
+	background: #ef4444;
+	border-color: #ef4444;
+	color: #fff;
+}
+
+/* 收藏星星粒子爆发动效 */
+.chat-fav-sparkle-burst {
+	position: absolute;
+	inset: 0;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	pointer-events: none;
+	z-index: 10;
+}
+
+.chat-fav-sparkle {
+	position: absolute;
+	font-size: 10px;
+	line-height: 1;
+	color: #fbbf24;
+	animation: chatSparkleFly 0.65s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+	text-shadow: 0 0 6px rgba(251, 191, 36, 0.7);
+	user-select: none;
+}
+
+.chat-fav-sparkle.s-1 { --dx: -14px; --dy: -14px; animation-delay: 0ms; }
+.chat-fav-sparkle.s-2 { --dx: 14px; --dy: -13px; animation-delay: 30ms; }
+.chat-fav-sparkle.s-3 { --dx: -16px; --dy: 6px; animation-delay: 15ms; }
+.chat-fav-sparkle.s-4 { --dx: 16px; --dy: 7px; animation-delay: 45ms; }
+.chat-fav-sparkle.s-5 { --dx: 0px; --dy: -18px; animation-delay: 10ms; }
+.chat-fav-sparkle.s-6 { --dx: 2px; --dy: 16px; animation-delay: 25ms; }
+
+@keyframes chatSparkleFly {
+	0% {
+		transform: translate(0, 0) scale(0) rotate(0deg);
+		opacity: 1;
+	}
+	55% {
+		transform: translate(var(--dx), var(--dy)) scale(1.3) rotate(90deg);
+		opacity: 0.95;
+	}
+	100% {
+		transform: translate(calc(var(--dx) * 1.35), calc(var(--dy) * 1.35)) scale(0) rotate(180deg);
+		opacity: 0;
+	}
+}
+
+.is-sparkling {
+	animation: chatStarPop 0.5s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards;
+}
+
+/* 收藏按钮禁用时不使用全站通用的灰色方块及 SVG 填色。 */
+html[data-chat-page] #chat-page .chat-current-favorite:disabled,
+html[data-chat-page] #chat-page .chat-current-favorite:disabled:hover {
+	opacity: 1 !important;
+	background-color: transparent !important;
+	border-color: transparent !important;
+	color: var(--chat-meta-color) !important;
+}
+
+html[data-chat-page] #chat-page .chat-current-favorite[data-favorited="true"]:disabled {
+	color: var(--color-amber-400) !important;
+}
+
+html[data-chat-page] #chat-page .chat-current-favorite[data-favorited="false"]:disabled svg,
+html[data-chat-page] #chat-page .chat-current-favorite[data-favorited="false"]:disabled polygon {
+	fill: none !important;
+}
+
+/* 直接设置星形路径的颜色和填充，避免继承列表按钮的灰色。 */
+html[data-chat-page] #chat-page .chat-favorite-star polygon {
+	transition: stroke 150ms ease, fill 150ms ease;
+}
+
+html[data-chat-page] #chat-page .chat-favorite-star[data-favorited="true"] polygon {
+	fill: #fbbf24 !important;
+	stroke: #fbbf24 !important;
+}
+
+html[data-chat-page] #chat-page .chat-favorite-star[data-favorited="false"] polygon {
+	fill: none !important;
+	stroke: var(--chat-meta-color) !important;
+}
+
+html[data-chat-page] #chat-page button:not(:disabled):hover .chat-favorite-star[data-favorited="false"] polygon,
+html[data-chat-page] #chat-page button:not(:disabled):focus-visible .chat-favorite-star[data-favorited="false"] polygon {
+	stroke: #fbbf24 !important;
+}
+
+html[data-chat-page] #chat-page button:not(:disabled):hover .chat-favorite-star[data-favorited="true"] polygon,
+html[data-chat-page] #chat-page button:not(:disabled):focus-visible .chat-favorite-star[data-favorited="true"] polygon {
+	fill: #f59e0b !important;
+	stroke: #f59e0b !important;
+}
+
+/* 收藏星星稳态光晕 — 收藏后始终保持一圈淡金色辉光 */
+.chat-fav-star-glow {
+	filter: drop-shadow(0 0 3px rgba(251, 191, 36, 0.55)) drop-shadow(0 0 6px rgba(251, 191, 36, 0.25));
+}
+
+@keyframes chatStarPop {
+	0% { transform: scale(1); }
+	25% { transform: scale(0.6); }
+	55% { transform: scale(1.4) rotate(15deg); }
+	75% { transform: scale(0.92) rotate(-8deg); }
+	100% { transform: scale(1) rotate(0deg); }
+}
+
+[data-chat-floating] {
+	position: absolute;
+	/* Measure above and to the left of the anchor without extending the scroll tail. */
+	inset: auto 100% 100% auto;
+	box-sizing: border-box;
+	max-width: min(var(--chat-floating-width, 100vw), var(--chat-floating-max-width, 100vw));
+	max-height: min(var(--chat-floating-height, 100dvh), var(--chat-floating-max-height, 100dvh));
+}
+
+[data-chat-floating][data-chat-floating-strategy="fixed"] {
+	position: fixed;
+}
+
+[data-chat-floating]:not([data-chat-floating-state]) {
+	display: none;
+}
+
+[data-chat-floating][data-chat-floating-state="measuring"] {
+	visibility: hidden;
+	pointer-events: none;
+}
+
+[data-chat-floating][data-chat-floating-state="ready"] {
+	inset: var(--chat-floating-y) auto auto var(--chat-floating-x);
+}
+
+.chat-version-popover {
+	z-index: 10;
+	width: min(23rem, calc(100vw - 1.5rem));
+	--chat-floating-max-height: min(23rem, 50dvh);
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	pointer-events: auto;
+	border: 1px solid var(--chat-divider-color);
+	border-radius: 0.875rem;
+	background: var(--card-bg);
+	box-shadow: 0 6px 24px rgb(0 0 0 / 0.18);
+}
+
+.chat-version-row {
+	display: grid;
+	grid-template-columns: 2.5rem minmax(0, 1fr) auto;
+	align-items: center;
+	gap: 0.625rem;
+	padding: 0.625rem 0.75rem;
+}
+
+.chat-version-original {
+	background: var(--btn-plain-bg-hover);
+}
+
+.chat-version-cover {
+	display: grid;
+	position: relative;
+	place-items: center;
+	width: 2.5rem;
+	height: 2.5rem;
+	overflow: hidden;
+	border-radius: 0.5rem;
+	background: var(--btn-plain-bg-hover);
+	color: var(--chat-accent-text);
+}
+
+.chat-version-cover img {
+	position: absolute;
+	inset: 0;
+	width: 100%;
+	height: 100%;
+	object-fit: cover;
+}
+
+.chat-version-cover img[hidden] {
+	display: none;
+}
+
+.chat-version-identity,
+.chat-version-detail {
+	display: flex;
+	align-items: baseline;
+	gap: 0.375rem;
+	margin: 0;
+	line-height: 1.35;
+}
+
+.chat-version-identity strong,
+.chat-version-identity span,
+.chat-version-detail span:first-child {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.chat-version-identity strong {
+	max-width: 65%;
+	font-size: 0.875rem;
+	font-weight: 650;
+	color: var(--deep-text);
+}
+
+.chat-version-identity span,
+.chat-version-detail {
+	font-size: 0.75rem;
+	color: var(--chat-meta-color);
+}
+
+.chat-version-identity span {
+	flex: 0 1 auto;
+}
+
+.chat-version-detail {
+	margin-top: 0.25rem;
+}
+
+.chat-version-duration {
+	flex-shrink: 0;
+	white-space: nowrap;
+	font-variant-numeric: tabular-nums;
+}
+
+.chat-version-play {
+	min-width: 2.75rem;
+	min-height: 2.25rem;
+	padding: 0 0.5rem;
+	border-radius: 0.5rem;
+}
+
+.chat-version-popover--unanchored {
+	position: absolute;
+	inset: auto max(0.75rem, env(safe-area-inset-right)) max(4.75rem, env(safe-area-inset-bottom)) auto;
+	max-height: min(21rem, 50dvh);
+}
+
+.chat-tooltip,
+.chat-playlist-tooltip {
+	width: max-content;
+	--chat-floating-max-width: 18rem;
+	--chat-tooltip-offset: 3px;
+	padding: 0.28rem 0.56rem;
+	border-radius: 8px;
+	font-size: 0.6875rem;
+	line-height: 1.25;
+	font-weight: 500;
+	overflow-wrap: anywhere;
+	pointer-events: none;
+	opacity: 0;
+	translate: 0 var(--chat-tooltip-offset);
+	transition: opacity 90ms ease, translate 90ms var(--ease-decelerate);
+	z-index: 60;
+	background: var(--skin-surface);
+	-webkit-backdrop-filter: none;
+	backdrop-filter: none;
+	border: 1px solid var(--skin-line);
+	box-shadow: 0 4px 14px -2px rgb(0 0 0 / 0.12);
+	color: var(--skin-text);
+}
+
+:is(.chat-tooltip, .chat-playlist-tooltip)[data-chat-tooltip-side="bottom"] {
+	--chat-tooltip-offset: -3px;
+}
+
+:is(.chat-tooltip, .chat-playlist-tooltip)[data-chat-floating-state="ready"]:not([data-chat-tooltip-leaving]) {
+	opacity: 1;
+	translate: none;
+	transition-duration: 140ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	:is(.chat-tooltip, .chat-playlist-tooltip)[data-chat-floating] {
+		transition: none;
+	}
+}
+
+html[data-chat-page]:is(.dark:not([data-chat-scheme="light"]), [data-chat-scheme="dark"]) :is(#chat-page, #chat-modal-layer) :is(.chat-tooltip, .chat-playlist-tooltip) {
+	background: var(--skin-surface);
+	border: 1px solid var(--skin-line);
+	box-shadow: 0 6px 16px -2px rgb(0 0 0 / 0.32);
+	color: var(--skin-text);
+}
+
+/* 已读成员悬浮卡片（支持人数较多时滚轮浏览，仅桌面端鼠标悬停触发） */
+.chat-read-receipts-wrap {
+	position: relative;
+	display: inline-flex;
+	align-items: center;
+}
+
+.chat-read-receipts-wrap:is(:hover, :focus-within),
+.chat-read-receipts-wrap:has(> [data-chat-floating-state="ready"]) {
+	z-index: 40;
+}
+
+.chat-read-receipts-popover {
+	z-index: 60;
+	width: max-content;
+	min-width: min(9.5rem, var(--chat-floating-width, 100vw));
+	--chat-floating-max-width: 14rem;
+	display: flex;
+	flex-direction: column;
+	padding: 0.4rem 0.45rem;
+	border-radius: 10px;
+	background: var(--skin-surface);
+	border: 1px solid var(--skin-line);
+	color: var(--skin-text);
+	box-shadow: 0 10px 26px -4px rgb(0 0 0 / 0.18), 0 2px 6px rgb(0 0 0 / 0.08);
+}
+
+.chat-read-receipts-popover::before {
+	content: "";
+	position: absolute;
+	left: 0;
+	right: 0;
+	top: -10px;
+	bottom: -10px;
+	z-index: -1;
+}
+
+.chat-read-receipts-list {
+	min-height: 0;
+	max-height: 10.5rem;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+}
+
+/* 与 MusicPlayer.astro 一致的缓慢唱片旋转与等化器动画 */
+@keyframes chat-spin-slow {
+	from {
+		transform: rotate(0deg);
+	}
+	to {
+		transform: rotate(360deg);
+	}
+}
+
+.chat-spin-slow {
+	animation: chat-spin-slow 10s linear infinite;
+}
+
+.chat-eq-bars {
+	display: inline-flex;
+	align-items: flex-end;
+	gap: 2px;
+	height: 0.75rem;
+}
+
+.chat-eq-bar {
+	width: 2.5px;
+	height: 35%;
+	border-radius: 9999px;
+	background: var(--primary);
+	animation: chat-eq-bounce 0.85s ease-in-out infinite alternate;
+}
+
+.chat-eq-bars--light .chat-eq-bar {
+	background: #ffffff;
+}
+
+.chat-eq-bar:nth-child(2) {
+	animation-delay: 0.22s;
+	animation-duration: 0.7s;
+}
+
+.chat-eq-bar:nth-child(3) {
+	animation-delay: 0.45s;
+	animation-duration: 0.95s;
+}
+
+@keyframes chat-eq-bounce {
+	0% {
+		height: 28%;
+	}
+	100% {
+		height: 100%;
+	}
+}
+
+/* 聊天室内部统一细滚动条（5px 适中胶囊，不粗不细） */
+:is(#chat-page, #chat-modal-layer) .custom-scrollbar {
+	scrollbar-width: thin;
+	scrollbar-color: rgba(0, 0, 0, 0.18) transparent;
+}
+
+#chat-page .chat-scrollbar-stable {
+	scrollbar-gutter: stable;
+}
+
+html[data-chat-page]:is(.dark:not([data-chat-scheme="light"]), [data-chat-scheme="dark"]) :is(#chat-page, #chat-modal-layer) .custom-scrollbar {
+	scrollbar-color: rgba(255, 255, 255, 0.2) transparent;
+}
+
+:is(#chat-page, #chat-modal-layer) .custom-scrollbar::-webkit-scrollbar {
+	width: 5px;
+	height: 5px;
+}
+
+:is(#chat-page, #chat-modal-layer) .custom-scrollbar::-webkit-scrollbar-track {
+	background: transparent;
+}
+
+:is(#chat-page, #chat-modal-layer) .custom-scrollbar::-webkit-scrollbar-thumb {
+	background: rgba(0, 0, 0, 0.16);
+	border: none;
+	border-radius: var(--radius-full);
+}
+
+:is(#chat-page, #chat-modal-layer) .custom-scrollbar::-webkit-scrollbar-thumb:hover {
+	background: rgba(0, 0, 0, 0.28);
+}
+
+html[data-chat-page]:is(.dark:not([data-chat-scheme="light"]), [data-chat-scheme="dark"]) :is(#chat-page, #chat-modal-layer) .custom-scrollbar::-webkit-scrollbar-thumb {
+	background: rgba(255, 255, 255, 0.18);
+}
+
+html[data-chat-page]:is(.dark:not([data-chat-scheme="light"]), [data-chat-scheme="dark"]) :is(#chat-page, #chat-modal-layer) .custom-scrollbar::-webkit-scrollbar-thumb:hover {
+	background: rgba(255, 255, 255, 0.32);
+}
+
+/* 默认隐藏滚动条，仅在用户主动滚动时显露（用于歌词区与待播队列） */
+:is(#chat-page, #chat-modal-layer) .custom-scrollbar.chat-scroll-autohide:not(.is-scrolling) {
+	scrollbar-color: transparent transparent;
+}
+
+:is(#chat-page, #chat-modal-layer) .custom-scrollbar.chat-scroll-autohide:not(.is-scrolling)::-webkit-scrollbar-thumb {
+	background: transparent;
+}
+
+html[data-chat-page]:is(.dark:not([data-chat-scheme="light"]), [data-chat-scheme="dark"]) :is(#chat-page, #chat-modal-layer) .custom-scrollbar.chat-scroll-autohide:not(.is-scrolling) {
+	scrollbar-color: transparent transparent;
+}
+
+html[data-chat-page]:is(.dark:not([data-chat-scheme="light"]), [data-chat-scheme="dark"]) :is(#chat-page, #chat-modal-layer) .custom-scrollbar.chat-scroll-autohide:not(.is-scrolling)::-webkit-scrollbar-thumb {
+	background: transparent;
+}
+
+/* 直播同步进度条（只读显示房间共享进度，不可拖拽破坏同步） */
+.chat-sync-progress {
+	position: relative;
+	width: 100%;
+	height: 0.25rem;
+	border-radius: var(--radius-full);
+	background: color-mix(in oklch, var(--deep-text) 16%, transparent);
+	overflow: hidden;
+}
+
+html[data-chat-page]:is(.dark:not([data-chat-scheme="light"]), [data-chat-scheme="dark"]) #chat-page .chat-sync-progress {
+	background: rgba(255, 255, 255, 0.22);
+}
+
+.chat-sync-progress-fill {
+	height: 100%;
+	width: calc(var(--pct, 0) * 100%);
+	border-radius: var(--radius-full);
+	background: var(--primary);
+	transition: width 220ms linear;
+}
+
+.chat-mini-player {
+	position: relative;
+	flex-shrink: 0;
+	border-bottom: 1px solid var(--chat-divider-color);
+	background: color-mix(in oklch, var(--card-bg) 52%, transparent);
+	padding: 0.45rem 0.625rem;
+	display: flex;
+	align-items: center;
+	gap: 0.5rem;
+}
+
+@media (width >= 1024px) and (hover: hover) and (pointer: fine) {
+	.chat-music-tabs > button {
+		margin-inline: 4px;
+		padding-block: 7px;
+		font-size: 12px;
+	}
+
+	.chat-music-tabs > button > svg {
+		width: 14px;
+		height: 14px;
+	}
+}
+
+/* 点歌台基础尺寸与虚拟滚动行高：默认桌面端行距 56px，移动端在媒体查询中提升至 62px */
+.chat-music-panel {
+	--chat-track-row-pitch: 56px;
+}
+
+.chat-music-panel .chat-music-track-row {
+	box-sizing: border-box;
+	min-height: calc(var(--chat-track-row-pitch) - 2px);
+	content-visibility: visible;
+	contain-intrinsic-size: none;
+}
+
+.chat-music-panel .chat-music-track-list {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+}
+
+.chat-music-panel .chat-music-track-list > .chat-music-track-row {
+	block-size: calc(var(--chat-track-row-pitch) - 2px);
+	margin-block: 0 2px;
+	box-sizing: border-box;
+}
+
+/* 标题和迷你播放条共用同一高度，切换标签时保持下方位置稳定。 */
+.chat-music-panel-topbar {
+	height: 54px;
+	flex-shrink: 0;
+}
+
+.chat-music-panel-topbar > .chat-mini-player,
+.chat-music-panel-topbar > .chat-panel-header {
+	height: 100%;
+	box-sizing: border-box;
+}
+
+/* 顶置迷你播放条：进度线贴在条底，与下方内容形成分隔 */
+.chat-mini-player .chat-mini-progress-bar {
+	top: auto;
+	bottom: 0;
+}
+
+html[data-wallpaper-mode="none"] .chat-mini-player {
+	background: var(--card-bg);
+}
+
+/* 点歌台与播放条按钮焦点管理（消除鼠标点击时冒出的生硬强调色方框，同时保持键盘 Tab 导航的优雅圆角焦点环） */
+:is(
+	.chat-music-panel-topbar,
+	.chat-mini-player,
+	.chat-mobile-global-player,
+	.chat-music-tabs,
+	aside[aria-label="点歌台"]
+) :is(button, a, [role="button"], [role="tab"]):focus:not(:focus-visible) {
+	outline: none !important;
+	box-shadow: none !important;
+}
+
+:is(
+	.chat-music-panel-topbar,
+	.chat-mini-player,
+	.chat-mobile-global-player,
+	.chat-music-tabs,
+	aside[aria-label="点歌台"]
+) :is(button, a, [role="button"], [role="tab"]):focus-visible {
+	outline: none !important;
+	box-shadow: 0 0 0 2px color-mix(in oklch, var(--primary) 70%, transparent) !important;
+}
+
+.chat-mini-progress-bar {
+	position: absolute;
+	top: 0;
+	left: 0;
+	right: 0;
+	height: 2px;
+	background: color-mix(in oklch, var(--deep-text) 10%, transparent);
+	overflow: hidden;
+	pointer-events: none;
+}
+
+html[data-chat-page]:is(.dark:not([data-chat-scheme="light"]), [data-chat-scheme="dark"]) #chat-page .chat-mini-progress-bar {
+	background: rgba(255, 255, 255, 0.14);
+}
+
+.chat-mini-progress-fill {
+	height: 100%;
+	width: calc(var(--pct, 0) * 100%);
+	background: var(--primary);
+	transition: width 220ms linear;
+}
+
+/* 与 MusicPlayer.astro 一致的 4px 超细音量条（悬停弹出圆点，支持全区域精准点击与无延迟拖拽） */
+.chat-slim-slider {
+	position: relative;
+	width: 100%;
+	height: 0.25rem;
+	border-radius: var(--radius-full);
+	background: color-mix(in oklch, var(--deep-text) 16%, transparent);
+	cursor: pointer;
+	touch-action: none;
+	user-select: none;
+	outline: none;
+}
+
+.chat-slim-slider::before {
+	content: "";
+	position: absolute;
+	left: 0;
+	right: 0;
+	top: -0.55rem;
+	bottom: -0.55rem;
+}
+
+html[data-chat-page]:is(.dark:not([data-chat-scheme="light"]), [data-chat-scheme="dark"]) #chat-page .chat-slim-slider {
+	background: rgba(255, 255, 255, 0.22);
+}
+
+.chat-slim-slider-fill {
+	position: absolute;
+	left: 0;
+	top: 0;
+	height: 100%;
+	width: calc(var(--pct, 0) * 100%);
+	border-radius: var(--radius-full);
+	background: var(--primary);
+	pointer-events: none;
+}
+
+.chat-slim-slider-thumb {
+	position: absolute;
+	top: 50%;
+	left: clamp(4px, calc(var(--pct, 0) * 100%), calc(100% - 4px));
+	width: 0.5625rem;
+	height: 0.5625rem;
+	border-radius: var(--radius-full);
+	background: var(--primary);
+	box-shadow: 0 0 0 1px #ffffff, 0 1px 2px rgb(0 0 0 / 0.22);
+	transform: translate(-50%, -50%) scale(0);
+	pointer-events: none;
+	transition: transform 150ms ease;
+}
+
+html[data-chat-page]:is(.dark:not([data-chat-scheme="light"]), [data-chat-scheme="dark"]) #chat-page .chat-slim-slider-thumb {
+	box-shadow: 0 0 0 1px #262626, 0 1px 2px rgb(0 0 0 / 0.35);
+}
+
+.chat-slim-slider:hover .chat-slim-slider-thumb,
+.chat-slim-slider:focus-visible .chat-slim-slider-thumb,
+.chat-slim-slider--dragging .chat-slim-slider-thumb {
+	transform: translate(-50%, -50%) scale(1);
+}
+
+/* 歌词渐变遮罩（纯文字排版与 MusicPlayerView 一致） */
+.chat-lyrics-scroll {
+	-webkit-mask-image: linear-gradient(to bottom, transparent 0%, black 12%, black 88%, transparent 100%);
+	mask-image: linear-gradient(to bottom, transparent 0%, black 12%, black 88%, transparent 100%);
+}
+
+.chat-queue-toggle-btn {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	flex-shrink: 0;
+	padding: 0.24rem 0.625rem;
+	border-radius: var(--radius-full);
+	background: color-mix(in oklch, var(--card-bg) 62%, var(--btn-regular-bg) 38%);
+	color: var(--chat-accent-text);
+	font-size: 0.72rem;
+	font-weight: 600;
+	border: 1px solid var(--chat-divider-color);
+	cursor: pointer;
+	transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease, transform 120ms ease;
+}
+
+.chat-queue-toggle-btn:hover {
+	background: var(--btn-regular-bg-hover);
+	transform: scale(1.03);
+}
+
+.chat-queue-toggle-btn:active {
+	transform: scale(0.95);
+}
+
+.chat-queue-toggle-btn.queued {
+	background: color-mix(in oklch, var(--card-bg) 52%, transparent);
+	border-color: var(--chat-divider-color);
+	color: var(--chat-meta-color);
+}
+
+.chat-queue-toggle-btn.queued:hover {
+	background: var(--btn-plain-bg-hover);
+	border-color: color-mix(in oklch, var(--primary) 32%, transparent);
+	color: var(--primary);
+}
+
+.chat-queue-icon-btn {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 1.625rem;
+	height: 1.625rem;
+	border-radius: 0.45rem;
+	border: none;
+	background: transparent;
+	color: var(--chat-meta-color);
+	cursor: pointer;
+	transition: background-color 150ms ease, color 150ms ease, transform 120ms ease;
+}
+
+.chat-queue-icon-btn:hover {
+	background: var(--btn-plain-bg-hover);
+	color: var(--primary);
+}
+
+.chat-queue-icon-btn:has(.chat-favorite-star):hover {
+	color: #fbbf24;
+}
+
+.chat-queue-icon-btn:has(.chat-favorite-star[data-favorited="true"]):hover {
+	color: #f59e0b;
+}
+
+.chat-queue-icon-btn:active {
+	transform: scale(0.92);
+}
+
+/*
+ * 队列行尾部操作位（删除按钮 / 隐藏时的占位）
+ * 尺寸与切歌按钮保持一致的 2rem 方块，未渲染删除按钮时留空占位，
+ * 保证「即将播放」「房间待播队列」列表里切歌按钮与删除列始终逐行对齐。
+ */
+.chat-queue-row-action {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	flex: none;
+	width: 1.75rem;
+	height: 1.75rem;
+	padding: 0;
+	border-radius: 0.5rem;
+}
+
+.chat-queue-icon-btn.chat-queue-row-action {
+	background: transparent;
+	color: var(--chat-meta-color);
+}
+
+.chat-queue-icon-btn.chat-queue-row-action:hover {
+	background: color-mix(in oklch, #ef4444 12%, transparent);
+	color: #ef4444;
+}
+
+.chat-queue-play-btn {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	flex: none;
+	width: 1.75rem;
+	height: 1.75rem;
+	padding: 0;
+	border: 0;
+	border-radius: 0.5rem;
+	background: color-mix(in oklch, var(--primary) 10%, transparent);
+	color: var(--chat-accent-text);
+	cursor: pointer;
+	transition: background-color 160ms ease, color 160ms ease, transform 140ms ease;
+}
+.chat-queue-play-btn.has-votes {
+	width: auto;
+	min-width: 1.75rem;
+	padding: 0 0.35rem 0 0.4rem;
+	gap: 0.2rem;
+}
+.chat-queue-play-btn:hover, .chat-queue-play-btn.is-voted {
+	background: color-mix(in oklch, var(--primary) 22%, transparent);
+}
+.chat-queue-play-btn:active { transform: scale(0.92); }
+.chat-queue-play-btn:disabled {
+	opacity: 0.75;
+	cursor: wait !important;
+	transform: none;
+}
+.chat-queue-play-btn:focus-visible {
+	outline: none !important;
+	box-shadow: 0 0 0 2px color-mix(in oklch, var(--primary) 70%, transparent) !important;
+}
+/* 投票数直接内嵌在切歌按钮左侧，按钮向左扩展，保持右侧与删除按钮对齐 */
+.chat-queue-vote-count {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	flex: none;
+	font-size: 0.65rem;
+	font-weight: 700;
+	line-height: 1;
+	letter-spacing: -0.01em;
+	font-variant-numeric: tabular-nums;
+	pointer-events: none;
+	animation: chat-queue-vote-appear 180ms ease-out;
+}
+@keyframes chat-queue-vote-appear {
+	from { opacity: 0.4; transform: scale(0.85); }
+	to { opacity: 1; transform: scale(1); }
+}
+@media (prefers-reduced-motion: reduce) {
+	.chat-queue-play-btn { transition: none; }
+	.chat-queue-vote-count { animation: none; }
+	.chat-queue-play-btn:active { transform: none; }
+}
+
+.chat-playing-pill {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.28rem;
+	flex-shrink: 0;
+	padding: 0.24rem 0.55rem;
+	border-radius: var(--radius-full);
+	background: color-mix(in oklch, var(--primary) 14%, transparent);
+	color: var(--chat-accent-text);
+	font-size: 0.72rem;
+	font-weight: 600;
+	border: 1px solid color-mix(in oklch, var(--primary) 26%, transparent);
+}
+
+
+/* ─── 点歌历史：按点歌人筛选悬浮菜单 ─────────────────────── */
+.chat-requester-menu {
+	z-index: 30;
+	width: 13.5rem;
+	--chat-floating-max-height: 15rem;
+	overflow-y: auto;
+	padding: 0.35rem;
+	border-radius: 0.75rem;
+	background: var(--skin-surface);
+	border: 1px solid var(--skin-line);
+	box-shadow: 0 10px 28px -4px rgb(0 0 0 / 0.16);
+	color: var(--skin-text);
+	animation: chat-popover-in 150ms var(--ease-decelerate);
+}
+
+html[data-chat-page]:is(.dark:not([data-chat-scheme="light"]), [data-chat-scheme="dark"]) :is(#chat-page, #chat-modal-layer) .chat-requester-menu {
+	background: var(--skin-surface);
+	border: 1px solid var(--skin-line);
+	box-shadow: 0 12px 32px -4px rgb(0 0 0 / 0.45);
+}
+
+html[data-wallpaper-mode="none"] .chat-requester-menu {
+	background: var(--skin-surface);
+	border: 1px solid var(--skin-line);
+}
+
+.chat-requester-option {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.5rem;
+	width: 100%;
+	padding: 0.375rem 0.5rem;
+	border: none;
+	border-radius: 0.5rem;
+	background: transparent;
+	color: var(--deep-text);
+	font-size: 0.72rem;
+	text-align: left;
+	cursor: pointer;
+	transition: background-color 140ms ease, color 140ms ease;
+}
+
+@media (width >= 1280px) {
+	.chat-requester-option {
+		font-size: 12px;
+	}
+}
+
+.chat-requester-option:hover {
+	background: oklch(0.70 0.14 var(--hue) / 0.12);
+}
+
+.chat-requester-option.active {
+	background: oklch(0.70 0.14 var(--hue) / 0.18);
+	color: var(--chat-accent-text);
+	font-weight: 600;
+}
+
+html[data-chat-page]:is(.dark:not([data-chat-scheme="light"]), [data-chat-scheme="dark"]) :is(#chat-page, #chat-modal-layer) .chat-requester-option:hover {
+	background: rgba(255, 255, 255, 0.08);
+}
+
+html[data-chat-page]:is(.dark:not([data-chat-scheme="light"]), [data-chat-scheme="dark"]) :is(#chat-page, #chat-modal-layer) .chat-requester-option.active {
+	background: oklch(0.70 0.14 var(--hue) / 0.24);
+}
+
+
+/* ─── 分享音乐与私有播放器悬浮面板 ───────────────── */
+.chat-shared-music-menu {
+	z-index: 48;
+	display: flex;
+	flex-direction: column;
+	width: min(23.5rem, calc(100vw - 1.5rem));
+	--chat-floating-max-height: min(36.25rem, 78dvh);
+	max-height: min(var(--chat-floating-height, 100dvh), var(--chat-floating-max-height));
+	overflow: hidden;
+	padding: 0.55rem;
+	border-radius: 14px;
+	background: var(--skin-surface);
+	border: 1px solid var(--skin-line);
+	box-shadow: 0 12px 32px -4px rgb(0 0 0 / 0.18);
+	color: var(--skin-text);
+	animation: chat-popover-in 150ms var(--ease-decelerate);
+}
+
+.chat-shared-music-list {
+	display: flex;
+	flex-direction: column;
+	gap: 0.375rem;
+	flex: 1 1 auto;
+	min-height: 0;
+	padding-right: 0.2rem;
+	overflow-y: auto;
+	scrollbar-gutter: stable;
+	overscroll-behavior: contain;
+}
+
+.chat-shared-music-list .chat-share-card-row {
+	padding: 0.45rem 0.56rem;
+}
+
+.chat-shared-music-list .chat-share-card-main {
+	align-items: center;
+}
+
+.chat-shared-music-list .chat-share-card-thumb {
+	margin-top: 0;
+}
+
+html[data-chat-page]:is(.dark:not([data-chat-scheme="light"]), [data-chat-scheme="dark"]) :is(#chat-page, #chat-modal-layer) .chat-shared-music-menu {
+	background: var(--skin-surface);
+	border: 1px solid var(--skin-line);
+	box-shadow: 0 14px 36px -4px rgb(0 0 0 / 0.48);
+}
+
+.chat-private-player-card {
+	flex-shrink: 0;
+	padding: 0.65rem 0.72rem;
+	border-radius: 12px;
+	background: color-mix(in oklch, var(--card-bg) 68%, transparent);
+	border: 1px solid var(--chat-divider-color);
+	box-shadow: 0 3px 12px -4px rgb(0 0 0 / 0.06);
+}
+
+html[data-chat-page]:is(.dark:not([data-chat-scheme="light"]), [data-chat-scheme="dark"]) :is(#chat-page, #chat-modal-layer) .chat-private-player-card {
+	background: color-mix(in oklch, var(--card-bg) 88%, transparent);
+	box-shadow: 0 4px 16px -4px rgb(0 0 0 / 0.34);
+}
+
+.chat-private-pill-cover {
+	animation: chat-private-pill-spin 12s linear infinite;
+	animation-play-state: paused;
+}
+
+.chat-private-pill-cover.is-playing {
+	animation-play-state: running;
+}
+
+@keyframes chat-private-pill-spin {
+	from {
+		transform: rotate(0deg);
+	}
+	to {
+		transform: rotate(360deg);
+	}
+}
+
+.chat-shared-music-status-badge {
+	font-size: 0.625rem;
+	font-weight: 700;
+	line-height: 1;
+	padding: 0.18rem 0.38rem;
+	border-radius: 5px;
+	background: color-mix(in oklab, var(--primary) 15%, transparent);
+	color: var(--primary);
+}
+
+.chat-shared-music-thumb-overlay {
+	position: absolute;
+	inset: 0;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	background: rgb(0 0 0 / 0.44);
+	color: #fff;
+	opacity: 0;
+	transition: opacity 160ms ease;
+	pointer-events: none;
+}
+
+.chat-cover-cue-icon {
+	transform: scale(0.85);
+	transition: transform 180ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.chat-share-card-row:hover .chat-shared-music-thumb-overlay,
+.chat-share-card-row:focus-visible .chat-shared-music-thumb-overlay,
+.chat-shared-music-thumb-overlay.is-visible {
+	opacity: 1;
+}
+
+.chat-share-card-row:hover .chat-cover-cue-icon,
+.chat-share-card-row:focus-visible .chat-cover-cue-icon {
+	transform: scale(1);
+}
+
+/* ─── 点歌记录：顶栏胶囊入口与悬浮展开菜单 ───────────────── */
+.chat-music-notice-btn {
+	transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease, transform 150ms ease, box-shadow 150ms ease;
+}
+
+.chat-music-notice-btn.has-unread {
+	border-color: color-mix(in oklch, var(--primary) 55%, transparent);
+	background: oklch(0.70 0.14 var(--hue) / 0.14);
+	color: var(--deep-text);
+}
+
+.chat-music-notice-menu {
+	z-index: 48;
+	display: flex;
+	flex-direction: column;
+	width: min(21.5rem, calc(100vw - 1.5rem));
+	--chat-floating-max-height: min(35rem, 78dvh);
+	max-height: min(var(--chat-floating-height, 100dvh), var(--chat-floating-max-height));
+	overflow: hidden;
+	padding: 0.55rem;
+	border-radius: 14px;
+	background: var(--skin-surface);
+	border: 1px solid var(--skin-line);
+	box-shadow: 0 12px 32px -4px rgb(0 0 0 / 0.18);
+	color: var(--skin-text);
+	animation: chat-popover-in 150ms var(--ease-decelerate);
+}
+
+.chat-music-notice-list {
+	flex: 1 1 auto;
+	min-height: 0;
+	padding-right: 0.2rem;
+	overflow-y: auto;
+	scrollbar-gutter: stable;
+	overscroll-behavior: contain;
+}
+
+html[data-chat-page]:is(.dark:not([data-chat-scheme="light"]), [data-chat-scheme="dark"]) :is(#chat-page, #chat-modal-layer) .chat-music-notice-menu {
+	background: var(--skin-surface);
+	border: 1px solid var(--skin-line);
+	box-shadow: 0 14px 36px -4px rgb(0 0 0 / 0.48);
+}
+
+html[data-wallpaper-mode="none"] .chat-music-notice-menu {
+	background: var(--skin-surface);
+	border: 1px solid var(--skin-line);
+}
+
+.chat-music-notice-header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	padding: 0.35rem 0.5rem 0.25rem 0.5rem;
+}
+
+.chat-music-notice-pill {
+	font-size: 0.6875rem;
+	padding: 0.1rem 0.45rem;
+	border-radius: var(--radius-full);
+	background: var(--btn-regular-bg);
+	color: var(--chat-meta-color);
+	font-weight: 500;
+}
+
+.chat-music-notice-action-btn {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.2rem;
+	font-size: 0.72rem;
+	color: var(--primary);
+	font-weight: 500;
+	padding: 0.15rem 0.45rem;
+	border-radius: 0.375rem;
+	background: color-mix(in oklch, var(--primary) 10%, transparent);
+	border: none;
+	cursor: pointer;
+	transition: background-color 140ms ease, opacity 140ms ease;
+}
+
+.chat-music-notice-action-btn:hover {
+	background: color-mix(in oklch, var(--primary) 20%, transparent);
+}
+
+.chat-music-notice-empty {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	padding: 1.75rem 1rem;
+	text-align: center;
+}
+
+/* 一体化点歌卡片：点歌人 + 歌曲整体描边与质感背景 */
+.chat-music-notice-card {
+	display: flex;
+	flex-direction: column;
+	padding: 0.625rem 0.75rem;
+	border-radius: 12px;
+	background: color-mix(in oklch, var(--card-bg) 70%, transparent);
+	border: 1px solid var(--chat-divider-color);
+	box-shadow: 0 1px 3px rgba(0, 0, 0, 0.03);
+	transition: background-color 150ms ease, border-color 150ms ease, box-shadow 150ms ease, transform 150ms ease;
+}
+
+.chat-music-notice-card:hover {
+	background: var(--card-bg);
+	border-color: color-mix(in oklch, var(--primary) 45%, transparent);
+	box-shadow: 0 4px 16px -2px rgba(0, 0, 0, 0.08);
+	transform: translateY(-1px);
+}
+
+html[data-chat-page]:is(.dark:not([data-chat-scheme="light"]), [data-chat-scheme="dark"]) .chat-music-notice-card {
+	background: color-mix(in oklch, var(--card-bg) 50%, transparent);
+	border-color: var(--chat-divider-color);
+	box-shadow: 0 1px 4px rgba(0, 0, 0, 0.15);
+}
+
+html[data-chat-page]:is(.dark:not([data-chat-scheme="light"]), [data-chat-scheme="dark"]) .chat-music-notice-card:hover {
+	background: color-mix(in oklch, var(--card-bg) 85%, transparent);
+	border-color: color-mix(in oklch, var(--primary) 55%, transparent);
+	box-shadow: 0 4px 20px -2px rgba(0, 0, 0, 0.35);
+}
+
+.chat-music-notice-avatar-btn {
+	border: none;
+	background: transparent;
+	padding: 0;
+	margin: 0;
+	cursor: pointer;
+	border-radius: var(--radius-full);
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	transition: transform 120ms ease;
+}
+
+.chat-music-notice-avatar-btn:hover {
+	transform: scale(1.08);
+}
+
+.chat-notice-tag {
+	font-size: 0.625rem;
+	font-weight: 600;
+	padding: 0.08rem 0.35rem;
+	border-radius: 4px;
+	line-height: 1.15;
+}
+
+.chat-notice-tag.tag-request {
+	background: color-mix(in oklch, #a855f7 16%, transparent);
+	color: #9333ea;
+}
+
+html[data-chat-page]:is(.dark:not([data-chat-scheme="light"]), [data-chat-scheme="dark"]) .chat-notice-tag.tag-request {
+	background: color-mix(in oklch, #c084fc 22%, transparent);
+	color: #d8b4fe;
+}
+
+.chat-notice-tag.tag-skip {
+	background: color-mix(in oklch, #3b82f6 16%, transparent);
+	color: #2563eb;
+}
+
+html[data-chat-page]:is(.dark:not([data-chat-scheme="light"]), [data-chat-scheme="dark"]) .chat-notice-tag.tag-skip {
+	background: color-mix(in oklch, #60a5fa 22%, transparent);
+	color: #93c5fd;
+}
+
+.chat-notice-tag.tag-error {
+	background: color-mix(in oklch, #ef4444 16%, transparent);
+	color: #dc2626;
+}
+
+html[data-chat-page]:is(.dark:not([data-chat-scheme="light"]), [data-chat-scheme="dark"]) .chat-notice-tag.tag-error {
+	background: color-mix(in oklch, #f87171 22%, transparent);
+	color: #fca5a5;
+}
+
+.chat-notice-tag.tag-system {
+	background: color-mix(in oklch, var(--chat-meta-color) 16%, transparent);
+	color: var(--chat-meta-color);
+}
+
+.chat-music-notice-track-body {
+	display: flex;
+	align-items: center;
+	gap: 0.65rem;
+	min-width: 0;
+}
+
+.chat-music-notice-cover-wrap {
+	width: 2.375rem;
+	height: 2.375rem;
+	border-radius: 8px;
+	overflow: hidden;
+	position: relative;
+	background: color-mix(in oklch, var(--primary) 10%, transparent);
+	border: 1px solid var(--chat-divider-color);
+}
+
+.chat-music-notice-play-btn {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 1.75rem;
+	height: 1.75rem;
+	border-radius: var(--radius-full);
+	border: 1px solid var(--chat-divider-color);
+	background: var(--btn-regular-bg);
+	color: var(--primary);
+	cursor: pointer;
+	align-self: center;
+	opacity: 0;
+	transition: background-color 140ms ease, color 140ms ease, transform 140ms ease, opacity 140ms ease;
+}
+
+.chat-music-notice-card:hover .chat-music-notice-play-btn {
+	opacity: 1;
+}
+
+.chat-music-notice-play-btn:hover {
+	background: var(--primary);
+	color: #ffffff;
+	border-color: var(--primary);
+	transform: scale(1.08);
+}
+
+
+.chat-floating-alerts-stack {
+	position: absolute;
+	top: calc(0.5rem + var(--chat-header-stack-height, 54px));
+	left: 1rem;
+	right: 1rem;
+	z-index: 15;
+	display: flex;
+	flex-direction: column;
+	gap: 0.4rem;
+	pointer-events: none;
+}
+
+.chat-mention-floating-bar {
+	pointer-events: auto;
+	padding: 0.48rem 0.65rem 0.48rem 0.85rem;
+	border-radius: var(--radius-full);
+	display: flex;
+	align-items: center;
+	gap: 0.5rem;
+	font-size: 0.75rem;
+	background: var(--skin-surface);
+	border: 1px solid var(--skin-accent);
+	box-shadow: 0 4px 16px -2px rgb(0 0 0 / 0.14), 0 0 0 2px var(--skin-accent-soft);
+	color: var(--skin-text);
+	animation: chat-popover-in 160ms var(--ease-decelerate);
+}
+
+.chat-history-expand-btn {
+	position: relative;
+	z-index: 2;
+	padding: 0.28rem 0.85rem;
+	border-radius: var(--radius-full);
+	border: 1px solid var(--chat-divider-color);
+	background: color-mix(in oklch, var(--card-bg) 68%, transparent);
+	color: var(--chat-meta-color);
+	font-size: 0.7rem;
+	font-weight: 500;
+	cursor: pointer;
+	transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease, transform 150ms ease, box-shadow 150ms ease;
+}
+
+.chat-history-expand-btn:hover:not(:disabled) {
+	background: var(--btn-plain-bg-hover);
+	color: var(--primary);
+	border-color: color-mix(in oklch, var(--primary) 35%, transparent);
+}
+
+.chat-history-expand-btn:disabled {
+	opacity: 0.65;
+	cursor: default;
+}
+
+.chat-unread-divider {
+	display: flex;
+	align-items: center;
+	gap: 0.65rem;
+	margin: 0.65rem 0;
+	padding: 0.15rem 0;
+	border-radius: 0.5rem;
+	user-select: none;
+}
+
+.chat-unread-divider-line {
+	flex: 1;
+	height: 1px;
+	background: color-mix(in oklch, var(--primary) 48%, transparent);
+}
+
+.chat-unread-divider-label {
+	font-size: 0.6875rem;
+	font-weight: 600;
+	color: var(--primary);
+	padding: 0.12rem 0.6rem;
+	border-radius: var(--radius-full);
+	background: oklch(0.70 0.14 var(--hue) / 0.12);
+	border: 1px solid color-mix(in oklch, var(--primary) 28%, transparent);
+	white-space: nowrap;
+}
+
+.chat-unread-divider.highlight .chat-unread-divider-label {
+	background: var(--primary);
+	color: #ffffff;
+	box-shadow: 0 0 0 3px oklch(0.70 0.14 var(--hue) / 0.24);
+	transition: background-color 300ms ease, color 300ms ease, box-shadow 300ms ease;
+}
+
+html[data-chat-page]:is(.dark:not([data-chat-scheme="light"]), [data-chat-scheme="dark"]) #chat-page .chat-mention-floating-bar {
+	background: var(--skin-surface);
+	color: var(--skin-text);
+}
+
+.chat-mention-jump-pill {
+	padding: 0.15rem 0.55rem;
+	border-radius: var(--radius-full);
+	background: var(--primary);
+	color: #ffffff;
+	font-size: 0.6875rem;
+	font-weight: 600;
+}
+
+@keyframes chat-jump-pulse {
+	0% {
+		opacity: 0;
+	}
+	14%,
+	68% {
+		opacity: 1;
+	}
+	100% {
+		opacity: 0;
+	}
+}
+
+.chat-msg-jump-highlight {
+	position: relative;
+}
+
+.chat-msg-jump-highlight::before {
+	content: "";
+	position: absolute;
+	inset: -6px -10px;
+	border-radius: 16px;
+	border: 2px dashed color-mix(in oklab, var(--skin-accent) 88%, transparent);
+	background: color-mix(in oklab, var(--skin-accent) 8%, transparent);
+	box-shadow: 0 0 0 3px color-mix(in oklab, var(--skin-accent) 10%, transparent);
+	pointer-events: none;
+	z-index: 0;
+	animation: chat-jump-pulse 3.8s var(--ease-decelerate) forwards;
+}
+
+.chat-msg-jump-highlight > * {
+	position: relative;
+	z-index: 1;
+}
+
+.chat-mention-autocomplete {
+	z-index: 25;
+	width: min(21rem, calc(100% - 1.5rem));
+	--chat-floating-max-height: min(22rem, 55vh);
+	overflow-y: auto;
+	/* 弹窗朝输入框上方展开：倒序排列，让优先级最高的成员（在线、最新在线）贴着输入框排在最下方 */
+	display: flex;
+	flex-direction: column-reverse;
+	padding: 0.35rem;
+	border-radius: 12px;
+	background: var(--skin-surface);
+	border: 1px solid var(--skin-line);
+	box-shadow: 0 10px 28px -4px rgb(0 0 0 / 0.16);
+	color: var(--skin-text);
+	animation: chat-popover-in 140ms var(--ease-decelerate);
+}
+
+html[data-chat-page]:is(.dark:not([data-chat-scheme="light"]), [data-chat-scheme="dark"]) #chat-page .chat-mention-autocomplete {
+	background: var(--skin-surface);
+	border: 1px solid var(--skin-line);
+	box-shadow: 0 12px 32px -4px rgb(0 0 0 / 0.45);
+}
+
+html[data-wallpaper-mode="none"] .chat-mention-autocomplete {
+	background: var(--skin-surface);
+	border: 1px solid var(--skin-line);
+}
+
+.chat-mention-ac-item {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) 4.3rem 4.7rem;
+	align-items: center;
+	gap: 0.5rem;
+	width: 100%;
+	height: 2.125rem;
+	min-height: 2.125rem;
+	max-height: 2.125rem;
+	padding: 0 0.55rem;
+	border: none;
+	border-radius: 0.5rem;
+	background: transparent;
+	text-align: left;
+	cursor: pointer;
+	overflow: hidden;
+	white-space: nowrap;
+	box-sizing: border-box;
+	transition: background-color 120ms ease;
+}
+
+.chat-mention-col-user {
+	display: flex;
+	align-items: center;
+	gap: 0.45rem;
+	min-width: 0;
+	height: 100%;
+	overflow: hidden;
+	white-space: nowrap;
+	text-align: left;
+}
+
+.chat-mention-col-site {
+	display: flex;
+	align-items: center;
+	justify-content: flex-start;
+	min-width: 0;
+	height: 100%;
+	overflow: hidden;
+	white-space: nowrap;
+	text-align: left;
+}
+
+.chat-mention-col-status {
+	display: flex;
+	align-items: center;
+	justify-content: flex-start;
+	min-width: 0;
+	height: 100%;
+	overflow: hidden;
+	white-space: nowrap;
+	text-align: left;
+}
+
+.chat-mention-ac-item:hover,
+.chat-mention-ac-item.active {
+	background: oklch(0.70 0.14 var(--hue) / 0.16);
+}
+
+html[data-chat-page]:is(.dark:not([data-chat-scheme="light"]), [data-chat-scheme="dark"]) #chat-page .chat-mention-ac-item:hover,
+html[data-chat-page]:is(.dark:not([data-chat-scheme="light"]), [data-chat-scheme="dark"]) #chat-page .chat-mention-ac-item.active {
+	background: oklch(0.70 0.14 var(--hue) / 0.24);
+}
+
+.chat-ac-status-dot {
+	position: absolute;
+	right: -1px;
+	bottom: -1px;
+	width: 0.45rem;
+	height: 0.45rem;
+	border-radius: 9999px;
+	border: 1.5px solid #ffffff;
+}
+
+html[data-chat-page]:is(.dark:not([data-chat-scheme="light"]), [data-chat-scheme="dark"]) #chat-page .chat-ac-status-dot {
+	border-color: #1f1f1f;
+}
+
+.chat-ac-status-dot.online {
+	background: #10b981;
+}
+
+.chat-ac-status-dot.away {
+	background: #eab308;
+}
+
+html[data-chat-page]:is(.dark:not([data-chat-scheme="light"]), [data-chat-scheme="dark"]) #chat-page .chat-ac-status-dot.away {
+	background: #f59e0b;
+}
+
+.chat-ac-status-dot.fallback,
+.chat-ac-status-dot.offline {
+	background: #9ca3af;
+}
+
+html[data-chat-page]:is(.dark:not([data-chat-scheme="light"]), [data-chat-scheme="dark"]) #chat-page .chat-ac-status-dot.fallback,
+html[data-chat-page]:is(.dark:not([data-chat-scheme="light"]), [data-chat-scheme="dark"]) #chat-page .chat-ac-status-dot.offline {
+	background: #71717a;
+}
+

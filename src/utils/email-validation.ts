@@ -267,6 +267,17 @@ export async function verifyEmailRemote(
 		return { ok: true }; // 若未配置服务端地址，以本地校验为准
 	}
 
+	// 本站 fnOS 桥接没有参考站的 /api/auth/verify-email（邮箱临时库/MX 探测），
+	// 访客邮箱由桥接 /api/enter 自行处理；这里直接以本地规则放行，避免登录被卡死。
+	try {
+		const host = new URL(base).hostname;
+		if (["tea.0dm.cn", "tea.9ll.uk", "localhost", "127.0.0.1"].includes(host)) {
+			return { ok: true };
+		}
+	} catch {
+		/* 非标准 URL 时继续走远端校验 */
+	}
+
 	try {
 		const resp = await fetch(
 			`${base}/api/auth/verify-email?email=${encodeURIComponent(email.trim())}`,

@@ -1,13 +1,13 @@
 ---
-import ChatApp from "@/components/chat/ChatApp.svelte";
-import type { ChatMusicTrack } from "@/components/chat/musicTypes";
+import ChatApp from "@/components/pages/chat/ChatApp.svelte";
+import type { ChatMusicTrack } from "@/components/pages/chat/musicTypes";
 import { chatConfig, commentConfig, profileConfig, siteConfig } from "@/config";
 import MainGridLayout from "@/layouts/MainGridLayout.astro";
 
 import "@/styles/pages/chat.css";
 
-const title = "聊天室";
-const description = "实时聊天室";
+const title = "茶室";
+const description = "茶室 · 一起听歌、一起聊天";
 
 // 暂不注入站点默认曲库，待后续导入歌单后再配置默认电台列表。
 const musicTracks: ChatMusicTrack[] = [];
@@ -20,8 +20,13 @@ const chatServerOrigin = (() => {
 		return "";
 	}
 })();
-const stickerPackUrls = ["/assets/stickers/qq", "/assets/stickers/miku"];
+const stickerPackUrls = ["/assets/stickers/qq", "/assets/stickers/bmoji", "/assets/stickers/miku"];
 const siteHue = siteConfig.themeColor.hue;
+// profileConfig.avatar 可能是 src 相对路径；聊天页在 /chat/ 下，必须补成站点绝对路径。
+const rawSiteAvatar = profileConfig.avatar || "/favicon/favicon-192.png";
+const siteAvatarUrl = /^(https?:)?\/\//.test(rawSiteAvatar)
+	? rawSiteAvatar
+	: `/${rawSiteAvatar.replace(/^\/+/, "")}`;
 ---
 
 <MainGridLayout title={title} description={description}>
@@ -48,7 +53,7 @@ const siteHue = siteConfig.themeColor.hue;
 						: { defaultOpacity: 0.42, defaults: {}, items: [] };
 				var wpItems = Array.isArray(wpCfg.items) ? wpCfg.items : [];
 				var chatHue = Number.isFinite(siteHue) ? Math.round(siteHue) : 65;
-				var chatBg = "wallpaper";
+				var chatBg = "glow";
 				var chatDensity = "comfortable";
 				var chatFontSize = "md";
 				var selectedMap = Object.assign(
@@ -179,7 +184,7 @@ const siteHue = siteConfig.themeColor.hue;
 			musicTracks={musicTracks}
 			initialMusicVolume={initialVolume}
 			interconnectSites={chatConfig.interconnectSites ?? []}
-			siteAvatar={profileConfig.avatar}
+			siteAvatar={siteAvatarUrl}
 		/>
 	</div>
 </MainGridLayout>
