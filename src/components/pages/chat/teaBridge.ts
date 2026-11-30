@@ -289,7 +289,9 @@ class TeaBridgeSocket extends EventTarget {
 		if (!nativeWebSocket) return;
 		this.jukeSocket?.close();
 		const wsBase = this.base.replace(/^http/, "ws");
-		const socket = new nativeWebSocket(`${wsBase}/juke/ws?room=${encodeURIComponent(this.room)}`);
+		const socket = new nativeWebSocket(
+			`${wsBase}/juke/ws?room=${encodeURIComponent(this.backendRoomId())}`,
+		);
 		this.jukeSocket = socket;
 		socket.addEventListener("open", () => {
 			socket.send(JSON.stringify({ type: "auth", user: this.readStoredUser() }));
@@ -298,11 +300,30 @@ class TeaBridgeSocket extends EventTarget {
 			if (typeof event.data !== "string") return;
 			try {
 				const packet = JSON.parse(event.data);
-				if (packet?.type?.startsWith("music:")) this.emit(packet);
+				if (packet?.type?.startsWith("music:")) this.emit(this.mapJukeRoomIn(packet));
 			} catch {
 				// 非 JSON 心跳帧忽略。
 			}
 		});
+	}
+
+	/** 茶室房间 id 与 juke 网关房间 id 不同：interconnect → lobby。 */
+	private mapJukeRoomIn(packet: any): any {
+		if (!packet || typeof packet !== "object") return packet;
+		const backend = this.backendRoomId();
+		if (String(packet.roomId || "") === backend && backend !== this.room) {
+			return { ...packet, roomId: this.room };
+		}
+		return packet;
+	}
+
+	/** 发送点歌指令时把前端房间 id 还原成网关认识的 id。 */
+	private mapJukeRoomOut(packet: any): any {
+		if (!packet || typeof packet !== "object") return packet;
+		if (String(packet.roomId || "") === this.room && this.room !== this.backendRoomId()) {
+			return { ...packet, roomId: this.backendRoomId() };
+		}
+		return packet;
 	}
 
 	private backendRoomId(): string {
@@ -642,7 +663,7 @@ class TeaBridgeSocket extends EventTarget {
 			default:
 				// 点歌台包交给本地 juke 网关，其余（presence:audio 等）无需转发。
 				if (typeof packet?.type === "string" && packet.type.startsWith("music:")) {
-					this.jukeSocket?.send(data);
+					this.jukeSocket?.send(JSON.stringify(this.mapJukeRoomOut(packet)));
 				}
 				break;
 		}

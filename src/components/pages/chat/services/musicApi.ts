@@ -82,7 +82,9 @@ export async function fetchMusicHistory(
 ): Promise<FetchMusicHistoryResponse> {
 	const base =
 		normalizeServerUrl(chatServerUrl) || "https://tea.0dm.cn";
-	const roomId = params.roomId || "interconnect";
+	// 本站网关的房间 id 是 lobby，前端茶室房间 id 是 interconnect。
+	const requestedRoom = params.roomId || "interconnect";
+	const roomId = requestedRoom === "interconnect" ? "lobby" : requestedRoom;
 	const type = params.type || "all";
 	const sort = params.sort || "recent";
 	const offset = Math.max(0, params.offset ?? 0);

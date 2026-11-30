@@ -133,8 +133,8 @@ export function getDefaultChatAppearance(): ChatAppearanceSettings {
 	const cfg = getChatWallpaperConfig();
 	return {
 		chatHue: DEFAULT_CHAT_HUE,
-		// 本站没有参考站那套壁纸资源，默认用主题色柔光铺底，视觉上更接近参考站的氛围。
-		chatBgStyle: "glow",
+		// 与参考站一致：默认铺中栏插画壁纸，四栏面板半透明浮在上面。
+		chatBgStyle: "wallpaper",
 		selectedWallpapers: { ...cfg.defaults },
 		devItemTransforms: {},
 		chatDensity: "comfortable",

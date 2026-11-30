@@ -226,6 +226,7 @@ export class MusicPanelController {
 	private lastExternalPlaylistSeq = 0;
 	private lastFallbackSearchSeq = 0;
 	private readonly lyricsCache = new Map<string, LyricLine[]>();
+	private lastLyricsUrl = "";
 	private readonly playlistDetailCache = new Map<
 		string,
 		{ detail: PlaylistDetail; fetchedAt: number }
@@ -1080,6 +1081,20 @@ export class MusicPanelController {
 	}
 
 	// ─── Lyrics ──────────────────────────────────────────────────────────────
+
+	/** 服务端一般在 track.lrcUrl 下发歌词地址；缺失时按 provider + sourceId 兜底拼接。 */
+	private resolveLyricUrl(track: ChatMusicTrack): string {
+		const direct = track.lrcUrl || track.lrc || "";
+		if (direct) return direct;
+		const provider = track.provider || track.sourcePlatform || "";
+		const bareId =
+			track.sourceId ||
+			(track.id.includes(":")
+				? track.id.split(":").slice(1).join(":")
+				: track.id);
+		if (!provider || !bareId || !this.chatServerUrl) return "";
+		return `${this.chatServerUrl}/api/music/lyric?provider=${encodeURIComponent(provider)}&id=${encodeURIComponent(bareId)}`;
+	}
 
 	async loadLyricsForUrl(lrcUrl?: string): Promise<void> {
 		this.lyricRequest?.abort();
@@ -2917,7 +2932,7 @@ export class MusicPanelController {
 			this.localDuration = active.durationSec;
 			this.roomElapsed = this.computeExpectedElapsed();
 			this.lastUserScrollAt = 0;
-			void this.loadLyricsForUrl(active.track.lrcUrl || active.track.lrc);
+			void this.loadLyricsForUrl(this.resolveLyricUrl(active.track));
 			const autoListen =
 				this.pendingAutoUnmuteTrackId &&
 				(this.pendingAutoUnmuteTrackId === active.track.id ||
@@ -2928,6 +2943,16 @@ export class MusicPanelController {
 				this.pendingAutoUnmuteTrackId = "";
 				this.startOrResumeAudio();
 			}
+		}
+		// 首次状态包可能还没带 lrcUrl；等地址可用后补拉一次，避免一直停在「暂无同步歌词」。
+		const lyricUrl = this.resolveLyricUrl(active.track);
+		if (
+			lyricUrl &&
+			this.lyricsStatus === "empty" &&
+			this.lastLyricsUrl !== lyricUrl
+		) {
+			this.lastLyricsUrl = lyricUrl;
+			void this.loadLyricsForUrl(lyricUrl);
 		}
 		this.updateMediaSessionMetadata();
 	}

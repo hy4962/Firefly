@@ -39,8 +39,10 @@ const siteAvatarUrl = /^(https?:)?\/\//.test(rawSiteAvatar)
 		define:vars={{ chatWallpapers: chatConfig.wallpapers ?? null, siteHue, isChatDevEnv: import.meta.env.DEV }}
 	>
 		(function () {
-			if (window.swup) return;
 			var root = document.documentElement;
+			// 只做幂等保护；不能因为 Swup 已初始化就跳过，否则直开 /chat/ 会丢
+			// data-chat-page，页面会露出博客侧栏外壳。
+			if (root.getAttribute("data-chat-page") === "true") return;
 			root.setAttribute("data-chat-page", "true");
 			var isIPhone = /iPhone|iPod/.test(navigator.userAgent);
 			if (isIPhone) {
@@ -53,7 +55,7 @@ const siteAvatarUrl = /^(https?:)?\/\//.test(rawSiteAvatar)
 						: { defaultOpacity: 0.42, defaults: {}, items: [] };
 				var wpItems = Array.isArray(wpCfg.items) ? wpCfg.items : [];
 				var chatHue = Number.isFinite(siteHue) ? Math.round(siteHue) : 65;
-				var chatBg = "glow";
+				var chatBg = "wallpaper";
 				var chatDensity = "comfortable";
 				var chatFontSize = "md";
 				var selectedMap = Object.assign(

@@ -1,5 +1,10 @@
 <script lang="ts">
 import { onMount, tick, untrack } from "svelte";
+import {
+	applyChatAppearanceToDocument,
+	clearChatAppearanceFromDocument,
+	loadChatAppearanceSettings,
+} from "./chatAppearance";
 import type { ChatRoomMeta, InterconnectSite } from "@/types/chatConfig";
 import { updatePlaybackDiagnostic } from "./musicTrace";
 import type { ChatMusicTrack } from "./musicTypes";
@@ -230,7 +235,18 @@ $effect(() => {
 	});
 });
 
-onMount(() => engine.mount());
+onMount(() => {
+	// Swup 切页不会执行 chat.astro 里的 head 内联脚本，必须由组件自己补上
+	// data-chat-page 与整套外观变量，否则第一次从站内点进来会停留在博客外壳。
+	const root = document.documentElement;
+	root.setAttribute("data-chat-page", "true");
+	applyChatAppearanceToDocument(loadChatAppearanceSettings(), false);
+	const destroyEngine = engine.mount();
+	return () => {
+		destroyEngine();
+		clearChatAppearanceFromDocument();
+	};
+});
 </script>
 
 <ActiveShell />
