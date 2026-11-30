@@ -451,8 +451,6 @@ function getKnownInterconnectBadges(
 	return badges;
 }
 
-const defaultKnownBadges = getKnownInterconnectBadges(defaultInterconnectSites);
-
 export function isExternalMatrixIdentity(
 	entry: {
 		source?: string;
@@ -463,27 +461,47 @@ export function isExternalMatrixIdentity(
 	customSites?: InterconnectSite[],
 ): boolean {
 	if (!entry) return false;
+	const sites =
+		customSites && customSites.length > 0
+			? customSites
+			: defaultInterconnectSites;
 	const key = (entry.userKey || "").trim();
 	const badge = (entry.badge || "").trim();
 	const site = (entry.site || "").trim();
 	const badgeLower = badge.toLowerCase();
-
-	if (
+	const keyMatrixPart = key.startsWith("matrix:") ? key.slice(7) : key;
+	const isMatrixKey =
 		entry.source === "matrix" ||
 		key.startsWith("matrix:") ||
-		(key.startsWith("@") && key.includes(":")) ||
-		site ||
-		badge === "互联茶友"
-	) {
-		return true;
+		(keyMatrixPart.startsWith("@") && keyMatrixPart.includes(":"));
+
+	if (!isMatrixKey) {
+		if (!badge) return false;
+		const knownBadges = getKnownInterconnectBadges(sites);
+		return knownBadges.has(badgeLower);
 	}
 
-	if (!badge) return false;
-	if (customSites && customSites.length > 0) {
-		const customBadges = getKnownInterconnectBadges(customSites);
-		if (customBadges.has(badgeLower)) return true;
+	const hostMatch = keyMatrixPart.match(/@.+?:([^/:]+)/);
+	const host = hostMatch ? hostMatch[1].toLowerCase() : "";
+	const self = sites.find((s) => s.isSelf);
+	const selfHost = extractCleanHostname(self?.homeserver);
+	const explicitSite = site || badge;
+
+	if (explicitSite) {
+		const matched = matchSiteByHint(explicitSite, sites, true);
+		if (matched && !matched.isSelf) return true;
 	}
-	return defaultKnownBadges.has(badgeLower);
+
+	if (host && selfHost) {
+		return host !== selfHost;
+	}
+	if (host) return true;
+	if (explicitSite) {
+		const matched = matchSiteByHint(explicitSite, sites, true);
+		if (matched?.isSelf) return false;
+	}
+
+	return Boolean(entry.source === "matrix");
 }
 
 export function getLocalSiteName(sites: InterconnectSite[] = []): string {
@@ -738,11 +756,12 @@ function matchSiteByHostname(
 function matchSiteByHint(
 	hint: string,
 	sites: InterconnectSite[],
+	includeSelf = false,
 ): InterconnectSite | undefined {
 	const clean = hint.trim().toLowerCase();
 	if (!clean) return undefined;
 	for (const s of sites) {
-		if (s.isSelf) continue;
+		if (s.isSelf && !includeSelf) continue;
 		const name = (s.name || "").trim().toLowerCase();
 		const chatName = (s.chatName || "").trim().toLowerCase();
 		const badge = (s.badge || "").trim().toLowerCase();
@@ -767,7 +786,7 @@ function matchSiteByHint(
 		}
 	}
 	for (const s of sites) {
-		if (s.isSelf) continue;
+		if (s.isSelf && !includeSelf) continue;
 		const name = (s.name || "").toLowerCase();
 		const chatName = (s.chatName || "").toLowerCase();
 		const badge = (s.badge || "").toLowerCase();
@@ -879,10 +898,10 @@ export function resolveExternalOrigin(
 		matchedSite = matchSiteByHint(relaySiteKey, sites);
 	}
 	if (!matchedSite && explicitSite) {
-		matchedSite = matchSiteByHint(explicitSite, sites);
+		matchedSite = matchSiteByHint(explicitSite, sites, true);
 	}
 	if (!matchedSite && explicitBadge) {
-		matchedSite = matchSiteByHint(explicitBadge, sites);
+		matchedSite = matchSiteByHint(explicitBadge, sites, true);
 	}
 
 	const hasExplicitRelaySite = Boolean(

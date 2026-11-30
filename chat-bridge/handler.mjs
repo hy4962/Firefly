@@ -2072,7 +2072,7 @@ async function buildRoom(c, base, room, url) {
 const ROOM_TTL = 10_000;
 const roomCache = new Map();
 const roomInflight = new Map();
-const roomKey = (room, url) => `${room.key}:${url?.searchParams.get("light") === "1" ? "light" : "full"}`;
+const roomKey = (room, url) => `${room.key}:${url?.searchParams.get("light") === "1" ? "light" : "full"}${url?.searchParams.get("debug") === "1" ? ":debug" : ""}`;
 function refreshRoom(c, base, room, url, key) {
 	const running = roomInflight.get(key);
 	if (running) return running;
@@ -2107,6 +2107,49 @@ async function handleRoom(c, base, room, url) {
 		members: [],
 		online: 0,
 		totalChatters: 0,
+	});
+}
+
+// 新版茶室前端会分别拉 /api/presence 和 /api/members：
+// presence 用于在线名单（这里保留全部成员并带 online 标志，前端自己分组），
+// members 用于 @ 提及与离线成员目录。旧桥接没有这两个路由，线上会一直 404。
+function toChatMember(m, roomKey, withLastSeen = false) {
+	const member = {
+		userKey: m.id,
+		authType: "guest",
+		name: m.nick,
+		avatar: m.avatar || "",
+		url: "",
+		site: m.site || "",
+		badge: m.badge || "",
+		badgeType: "tag",
+		isAdmin: false,
+		status: "",
+		bio: "",
+		online: Boolean(m.online),
+		roomId: roomKey,
+	};
+	if (withLastSeen) member.lastSeenAt = m.online ? Date.now() : 0;
+	return member;
+}
+
+async function handlePresence(c, base, url) {
+	const room = roomOf(c, url);
+	const payload = await (await handleRoom(c, base, room, url)).json();
+	return json(200, {
+		ok: true,
+		members: (payload.members || []).map((m) => toChatMember(m, room.key)),
+		observers: [],
+		totalCount: Number(payload.online || 0),
+	});
+}
+
+async function handleMemberDirectory(c, base, url) {
+	const room = roomOf(c, url);
+	const payload = await (await handleRoom(c, base, room, url)).json();
+	return json(200, {
+		ok: true,
+		members: (payload.members || []).map((m) => toChatMember(m, room.key, true)),
 	});
 }
 
@@ -3973,6 +4016,10 @@ export async function handleRequest(request, env = {}) {
 			out = await handleMatrixLogin(c, request, ip);
 		} else if (path === "/api/room" && request.method === "GET") {
 			out = await handleRoom(c, base, roomOf(c, url), url);
+		} else if (path === "/api/presence" && request.method === "GET") {
+			out = await handlePresence(c, base, url);
+		} else if (path === "/api/members" && request.method === "GET") {
+			out = await handleMemberDirectory(c, base, url);
 		} else if (path === "/api/pins" && request.method === "GET") {
 			out = await handlePins(c, url, base);
 		} else if (path === "/api/threads" && request.method === "GET") {

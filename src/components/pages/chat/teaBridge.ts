@@ -208,7 +208,7 @@ function mapMember(m: any): any {
 		status: "",
 		bio: "",
 		isFocused: false,
-		online: true,
+		online: Boolean(m.online),
 	};
 }
 
@@ -344,12 +344,25 @@ class TeaBridgeSocket extends EventTarget {
 					self = null;
 				}
 			}
-			const messages = Array.isArray(syncData?.messages)
-				? applyEdits(
-						syncData.messages.map((m: any) => mapMessage(m, ++this.msgSeq)),
-						Array.isArray(syncData?.edits) ? syncData.edits : [],
-					)
+			let rawMessages = Array.isArray(syncData?.messages)
+				? syncData.messages
 				: [];
+			let historyFallback = false;
+			// 后端刚重启或历史缓存还在预热时，首次 /sync 可能只给 next、不给消息。
+			// 此时 since 已经推进，后续长轮询不会补历史，页面会一直空着；显式回填一次历史。
+			if (rawMessages.length === 0) {
+				const historyData = await this.getJson(
+					`/api/history?room=${encodeURIComponent(this.backendRoomId())}&limit=50`,
+				).catch(() => null);
+				if (Array.isArray(historyData?.messages) && historyData.messages.length > 0) {
+					rawMessages = historyData.messages;
+					historyFallback = true;
+				}
+			}
+			const messages = applyEdits(
+				rawMessages.map((m: any) => mapMessage(m, ++this.msgSeq)),
+				Array.isArray(syncData?.edits) ? syncData.edits : [],
+			);
 			const pinnedDetails = Array.isArray(pinData?.pins)
 				? pinData.pins.map((message: any) => mapMessage(message, ++this.msgSeq))
 				: [];
@@ -365,7 +378,7 @@ class TeaBridgeSocket extends EventTarget {
 				roomId: this.room,
 				self,
 				messages,
-				hasMoreHistory: messages.length >= 40,
+				hasMoreHistory: historyFallback || messages.length >= 40,
 				oldestHistoryId: messages[0]?.id || 0,
 				members,
 				observers: [],

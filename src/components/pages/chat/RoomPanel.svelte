@@ -147,23 +147,24 @@ function isExternalMember(member: {
 	source?: string;
 	userKey?: string;
 	badge?: string;
+	site?: string;
 }): boolean {
-	return isExternalMatrixIdentity(member);
+	return isExternalMatrixIdentity(member, interconnectSites);
 }
 
 /** 互联茶室模式：本站在线成员（全站通用） */
 const siteOnlineMembers = $derived(
-	onlineMembers.filter((m) => !isExternalMember(m)),
+	onlineMembers.filter((m) => m.online !== false && !isExternalMember(m)),
 );
 
 /** 互联茶室模式：其他网站/外部在线成员 */
 const externalOnlineMembers = $derived(
-	onlineMembers.filter((m) => isExternalMember(m)),
+	onlineMembers.filter((m) => m.online !== false && isExternalMember(m)),
 );
 
 /** 本站普通房间模式：纯净本站在线成员（彻底排除外部互联成员，包含全站在线成员） */
 const normalOnlineMembers = $derived(
-	onlineMembers.filter((m) => !isExternalMember(m)),
+	onlineMembers.filter((m) => m.online !== false && !isExternalMember(m)),
 );
 
 const interconnectRooms = $derived(
@@ -179,16 +180,27 @@ const offlineMembers = $derived.by(() => {
 		? [...siteOnlineMembers, ...externalOnlineMembers]
 		: normalOnlineMembers;
 	const onlineKeys = new Set(currentOnlineList.map((m) => m.userKey));
-
-	return mentionMembers
-		.filter((m) => {
-			if (m.online || onlineKeys.has(m.userKey)) return false;
-			// 严格隔离：处于本站普通房间时，不展示任何外部互联茶友
-			if (!isCurrentInterconnect && isExternalMember(m)) return false;
-			return true;
-		})
-		.slice()
-		.sort((a, b) => (b.lastSeenAt || 0) - (a.lastSeenAt || 0));
+	const seen = new Set<string>();
+	const rows: Array<ChatOnlineMember | ChatMentionCandidate> = [];
+	for (const member of onlineMembers) {
+		if (member.online !== false || onlineKeys.has(member.userKey)) continue;
+		if (!isCurrentInterconnect && isExternalMember(member)) continue;
+		if (seen.has(member.userKey)) continue;
+		seen.add(member.userKey);
+		rows.push(member);
+	}
+	for (const member of mentionMembers) {
+		if (member.online || onlineKeys.has(member.userKey)) continue;
+		if (!isCurrentInterconnect && isExternalMember(member)) continue;
+		if (seen.has(member.userKey)) continue;
+		seen.add(member.userKey);
+		rows.push(member);
+	}
+	return rows.sort(
+		(a, b) =>
+			Number((b as ChatMentionCandidate).lastSeenAt || 0) -
+			Number((a as ChatMentionCandidate).lastSeenAt || 0),
+	);
 });
 
 const VIRTUAL_OFFLINE_THRESHOLD = 10;
