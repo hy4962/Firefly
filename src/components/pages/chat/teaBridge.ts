@@ -352,19 +352,18 @@ class TeaBridgeSocket extends EventTarget {
 
 	private async connect() {
 		try {
-			const [roomData, syncData, pinData] = await Promise.all([
+			// 不要让 /api/sync 卡住首屏：联邦房间的首次 sync 可能几十秒才回，
+			// 先把 /api/history 的最近消息渲染出来，再开长轮询补增量。
+			const [roomData, historyData, pinData] = await Promise.all([
 				this.getJson(`/api/room?room=${encodeURIComponent(this.backendRoomId())}`),
-				// 首次同步必须快速返回：后端在没有新消息时会挂起长轮询，
-				// 若这里沿用默认 25s，页面会先空等一轮才回填 /api/history。
 				this.getJson(
-					`/api/sync?room=${encodeURIComponent(this.backendRoomId())}&timeout=1000`,
-				),
+					`/api/history?room=${encodeURIComponent(this.backendRoomId())}&limit=50`,
+				).catch(() => null),
 				this.getJson(`/api/pins?room=${encodeURIComponent(this.backendRoomId())}`).catch(
 					() => ({ pins: [] }),
 				),
 			]);
 			if (this.closed) return;
-			this.since = String(syncData?.next || "");
 			const members = Array.isArray(roomData?.members) ? roomData.members.map(mapMember) : [];
 			let self: unknown = null;
 			if (this.token && typeof localStorage !== "undefined") {
@@ -374,24 +373,27 @@ class TeaBridgeSocket extends EventTarget {
 					self = null;
 				}
 			}
-			let rawMessages = Array.isArray(syncData?.messages)
-				? syncData.messages
+			let rawMessages = Array.isArray(historyData?.messages)
+				? historyData.messages
 				: [];
-			let historyFallback = false;
-			// 后端刚重启或历史缓存还在预热时，首次 /sync 可能只给 next、不给消息。
-			// 此时 since 已经推进，后续长轮询不会补历史，页面会一直空着；显式回填一次历史。
+			let historyFallback = rawMessages.length > 0;
+			let historyHasOlder = Boolean(historyData?.hasOlder);
+			let syncEdits: any[] = [];
+			// 历史接口也空时，再退回一次快速 sync；正常不会走到这里。
 			if (rawMessages.length === 0) {
-				const historyData = await this.getJson(
-					`/api/history?room=${encodeURIComponent(this.backendRoomId())}&limit=50`,
+				const syncData = await this.getJson(
+					`/api/sync?room=${encodeURIComponent(this.backendRoomId())}&timeout=1000`,
 				).catch(() => null);
-				if (Array.isArray(historyData?.messages) && historyData.messages.length > 0) {
-					rawMessages = historyData.messages;
-					historyFallback = true;
-				}
+				this.since = String(syncData?.next || "");
+				rawMessages = Array.isArray(syncData?.messages)
+					? syncData.messages
+					: [];
+				syncEdits = Array.isArray(syncData?.edits) ? syncData.edits : [];
+				historyFallback = false;
 			}
 			const messages = applyEdits(
 				rawMessages.map((m: any) => mapMessage(m, ++this.msgSeq)),
-				Array.isArray(syncData?.edits) ? syncData.edits : [],
+				syncEdits,
 			);
 			const pinnedDetails = Array.isArray(pinData?.pins)
 				? pinData.pins.map((message: any) => mapMessage(message, ++this.msgSeq))
@@ -408,7 +410,9 @@ class TeaBridgeSocket extends EventTarget {
 				roomId: this.room,
 				self,
 				messages,
-				hasMoreHistory: historyFallback || messages.length >= 40,
+				hasMoreHistory: historyFallback
+					? historyHasOlder
+					: messages.length >= 40,
 				oldestHistoryId: messages[0]?.id || 0,
 				members,
 				observers: [],
@@ -447,7 +451,9 @@ class TeaBridgeSocket extends EventTarget {
 			try {
 				const query = new URLSearchParams({
 					room: this.backendRoomId(),
-					timeout: "25000",
+					// 首轮只取游标，别让长轮询把首屏后的增量拖住；
+					// 拿到 since 后再切回 25s 长轮询。
+					timeout: this.since ? "25000" : "1000",
 				});
 				if (this.since) query.set("since", this.since);
 				const data = await this.getJson(`/api/sync?${query.toString()}`);

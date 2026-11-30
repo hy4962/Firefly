@@ -1888,7 +1888,20 @@ async function handleSync(c, url, base, token) {
 	const filter = JSON.stringify({
 		room: {
 			rooms: [room.id],
-			timeline: { limit: 50 },
+			timeline: {
+				limit: 50,
+				// 首次 sync 的 timeline 如果混入大量 m.room.member，消息会被挤没；
+				// 成员列表本来就单独拉 /members，这里只收真正要显示的事件。
+				types: [
+					"m.room.message",
+					"m.sticker",
+					"m.reaction",
+					"m.room.redaction",
+					"m.poll.start",
+					"m.poll.response",
+					"m.poll.end",
+				],
+			},
 			state: { lazy_load_members: true },
 			ephemeral: { types: ["m.receipt", "m.typing"] },
 		},
