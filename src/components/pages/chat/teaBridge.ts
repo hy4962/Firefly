@@ -282,7 +282,12 @@ class TeaBridgeSocket extends EventTarget {
 		this.addEventListener("close", (e) => this.onclose?.(e as CloseEvent));
 		this.addEventListener("error", (e) => this.onerror?.(e));
 		this.openJukeSocket();
-		void this.connect();
+		// ChatEngine 在 new WebSocket() 返回后才挂 message 监听；
+		// connect() 若同步命中缓存，room:init 会先于监听发出并被丢掉。
+		// 推迟到微任务，确保首个快照一定有人接收。
+		queueMicrotask(() => {
+			if (!this.closed) void this.connect();
+		});
 	}
 
 	private openJukeSocket() {
@@ -349,7 +354,11 @@ class TeaBridgeSocket extends EventTarget {
 		try {
 			const [roomData, syncData, pinData] = await Promise.all([
 				this.getJson(`/api/room?room=${encodeURIComponent(this.backendRoomId())}`),
-				this.getJson(`/api/sync?room=${encodeURIComponent(this.backendRoomId())}`),
+				// 首次同步必须快速返回：后端在没有新消息时会挂起长轮询，
+				// 若这里沿用默认 25s，页面会先空等一轮才回填 /api/history。
+				this.getJson(
+					`/api/sync?room=${encodeURIComponent(this.backendRoomId())}&timeout=1000`,
+				),
 				this.getJson(`/api/pins?room=${encodeURIComponent(this.backendRoomId())}`).catch(
 					() => ({ pins: [] }),
 				),
