@@ -89,6 +89,10 @@ export async function uploadChatMedia(
 	const data = (await resp.json()) as {
 		ok?: boolean;
 		error?: string;
+		url?: string;
+		name?: string;
+		size?: number;
+		type?: "image" | "audio" | "video" | "file";
 		data?: {
 			url: string;
 			name: string;
@@ -97,11 +101,25 @@ export async function uploadChatMedia(
 		};
 	};
 
-	if (!resp.ok || !data.ok || !data.data?.url) {
+	const uploaded = data.data ?? data;
+	if (!resp.ok || !data.ok || !uploaded.url) {
 		throw new Error(data.error || "文件上传失败");
 	}
 
-	return data.data;
+	return {
+		url: uploaded.url,
+		name: uploaded.name || file.name,
+		size: uploaded.size || file.size,
+		type:
+			uploaded.type ||
+			(file.type.startsWith("image/")
+				? "image"
+				: file.type.startsWith("video/")
+					? "video"
+					: file.type.startsWith("audio/")
+						? "audio"
+						: "file"),
+	};
 }
 
 export async function uploadChatAvatar(
@@ -118,13 +136,6 @@ export async function uploadChatAvatar(
 	}
 	const token =
 		auth?.token?.trim() || readStoredWalineToken() || readStoredGuestToken();
-	const kind =
-		auth?.kind ||
-		(readStoredWalineToken()
-			? "waline"
-			: readStoredGuestToken()
-				? "guest"
-				: "");
 	if (!token) {
 		throw new Error("请先登录后再上传头像");
 	}
@@ -132,9 +143,8 @@ export async function uploadChatAvatar(
 		"Content-Type": blob.type || "image/webp",
 		Authorization: `Bearer ${token}`,
 	};
-	if (kind) {
-		headers["X-Auth-Kind"] = kind;
-	}
+	// 不要加 X-Auth-Kind：桥接上传只认 Authorization；
+	// 多一个自定义头会触发额外预检，旧后端没放行时浏览器只报 Failed to fetch。
 	const resp = await fetch(`${base}/api/avatar/upload`, {
 		method: "POST",
 		headers,
@@ -143,10 +153,12 @@ export async function uploadChatAvatar(
 	const data = (await resp.json()) as {
 		ok?: boolean;
 		error?: string;
+		url?: string;
 		data?: { url?: string };
 	};
-	if (!resp.ok || !data.ok || !data.data?.url) {
+	const avatarUrl = data.data?.url || data.url;
+	if (!resp.ok || !data.ok || !avatarUrl) {
 		throw new Error(data.error || "头像上传失败");
 	}
-	return { url: data.data.url };
+	return { url: avatarUrl };
 }
