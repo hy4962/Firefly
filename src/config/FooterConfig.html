@@ -2777,6 +2777,14 @@
 		html body #navbar[data-transparent-mode] > div > div:first-child > div:nth-child(2) > .ff-nav-hl[data-ready="true"] {
 			transition: none;
 		}
+
+		/* 下拉面板的位移也一并停掉，直接出现/消失 */
+		html body #navbar .dropdown-menu,
+		html body #navbar .dropdown-container:hover .dropdown-menu,
+		html body #navbar .dropdown-container:focus-within .dropdown-menu {
+			translate: 0 0;
+			transition: none;
+		}
 	}
 </style>
 
@@ -2855,6 +2863,40 @@
 	html[data-glass-distortion="on"] body #navbar :is(.dropdown-content, .float-panel)::before,
 	html[data-glass-distortion="on"] body .banner-link::before {
 		filter: url(#navbar-glass-distortion);
+	}
+
+	/* ===== 下拉展开：只动位移，别动透明度 =====
+	   opacity 小于 1 的祖先会形成 backdrop root，动画期间 ::before 的磨砂只能采到
+	   面板自己的底色 —— 表现就是展开时先闪一层白底，等动画跑完才「变成」玻璃。
+	   所以收起时直接 display:none（visibility 隐藏会留下不销毁的合成层，
+	   收起后壁纸上残留一块块模糊鬼影），展开只用 translate 补位移动画。 */
+	html body #navbar .dropdown-menu {
+		display: none;
+		translate: 0 -6px;
+		transition:
+			translate 0.18s cubic-bezier(0.22, 1, 0.36, 1),
+			display 0.18s allow-discrete;
+	}
+
+	html body #navbar .dropdown-container:hover .dropdown-menu,
+	html body #navbar .dropdown-container:focus-within .dropdown-menu {
+		display: block;
+		translate: 0 0;
+	}
+
+	@starting-style {
+		html body #navbar .dropdown-container:hover .dropdown-menu,
+		html body #navbar .dropdown-container:focus-within .dropdown-menu {
+			translate: 0 -6px;
+		}
+	}
+
+	/* 面板本体撤掉上游的 opacity / 位移动画。translate 保留一个 0 值：
+	   ::before 的 inset 要靠它给面板当定位包含块，z-index:-1 也需要它撑出层叠上下文。 */
+	html body #navbar .dropdown-content {
+		opacity: 1 !important;
+		translate: 0 0 !important;
+		transition: none !important;
 	}
 
 	/* 面板内的条目仍是上游的普通悬停底色，折射只作用在背景层，文字始终锐利 */
