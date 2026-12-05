@@ -198,6 +198,50 @@ async function whoAmI(c, token) {
 	return id;
 }
 
+// 访客 token 未必是 Matrix 令牌：走留言板（Waline）登录时，前端带过来的是 Waline 自己的
+// JWT。直接拿它打 Matrix 会 401 —— /api/history 和 /api/sync 整片变空，页面看着就是
+// 「进聊天室没有聊天记录」，发消息也会被上游拒。这里先验一次 whoami，验不过就拿 Waline
+// 换回同一个邮箱的座位 token；再换不到就返回空串，让读路径退回桥接账号（只读）。
+const walineSeatCache = new Map();
+async function matrixTokenFor(c, rawToken) {
+	if (!rawToken) return "";
+	if (await whoAmI(c, rawToken)) return rawToken;
+	const hit = walineSeatCache.get(rawToken);
+	if (hit && Date.now() - hit.at < 5 * 60_000) return hit.token;
+	let token = "";
+	try {
+		const api = (c.walineApi || WALINE_DEFAULT).replace(/\/$/, "");
+		// 每个请求都会走到这里，必须有硬超时，否则 Waline 一卡整条接口就跟着挂。
+		const signal = AbortSignal.timeout(4000);
+		const res = await fetch(`${api}/api/token`, {
+			headers: { Authorization: `Bearer ${rawToken}`, "User-Agent": "tea-bridge/seat" },
+			signal,
+		});
+		const payload = await res.json();
+		const email = clean(payload?.errno === 0 ? payload.data?.email : "", LIMITS.email);
+		if (email && isEmail(email)) {
+			const stored = await readIdentity(c, email);
+			if (stored?.uid && stored?.pw) {
+				const login = await mxJson(c, "/_matrix/client/v3/login", {
+					token: "",
+					method: "POST",
+					signal: AbortSignal.timeout(6000),
+					body: {
+						type: "m.login.password",
+						identifier: { type: "m.id.user", user: stored.uid },
+						password: stored.pw,
+						initial_device_display_name: "茶室网页",
+					},
+				});
+				if (login.ok && login.data.access_token) token = login.data.access_token;
+			}
+		}
+	} catch (_) {}
+	if (walineSeatCache.size > 500) walineSeatCache.clear();
+	walineSeatCache.set(rawToken, { at: Date.now(), token });
+	return token;
+}
+
 let memberCache = { at: 0, map: new Map(), room: "" };
 
 // 规范（v1.19 / Calculating the display name for a user）：
@@ -4006,7 +4050,8 @@ export async function handleRequest(request, env = {}) {
 		(request.headers.get("x-forwarded-for") || "").split(",")[0].trim() ||
 		"unknown";
 	const auth = (request.headers.get("authorization") || "").replace(/^Bearer\s+/i, "");
-	const visitorToken = auth && auth !== c.bridgeToken ? auth : "";
+	// 访客 token 可能是 Waline 的 JWT，先换成真正的 Matrix 座位 token 再往下派发。
+	const visitorToken = await matrixTokenFor(c, auth && auth !== c.bridgeToken ? auth : "");
 	// 任何带访客 token 的请求都算一次心跳；whoami 有 5 分钟缓存，不额外打请求
 	if (visitorToken) whoAmI(c, visitorToken).then(touchSeen).catch(() => {});
 	const base = requestOrigin(request);
