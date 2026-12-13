@@ -262,6 +262,10 @@ export default defineConfig({
 				if (pathname === "/myanimelist/" && !siteConfig.pages.mal) {
 					return false;
 				}
+				// 历史拼写错误（Comfyui-Wrokflow）的重定向页：只负责跳转，不进 sitemap
+				if (pathname.startsWith("/posts/ai/comfyui-wrokflow/")) {
+					return false;
+				}
 				// 动态页评论嵌入页：评论关闭时重定向到 /404/，不应进 sitemap
 				if (
 					pathname === "/dynamic/comments/" &&

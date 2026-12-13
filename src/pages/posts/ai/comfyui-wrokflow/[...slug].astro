@@ -1,0 +1,22 @@
+---
+import { getCollection } from "astro:content";
+
+// 历史拼写错误重定向：posts/ai 下的目录曾误拼为 Comfyui-Wrokflow，
+// 内容仓已改正为 Comfyui-Workflow（firefly-content @ fdbb59d）。
+// 旧地址 /posts/ai/comfyui-wrokflow/<slug>/ 在这里重定向到新地址，
+// 保住站外旧链接、RSS 订阅源和搜索引擎里已收录的旧 URL。
+// 等外部旧链接自然失效后，整个目录可以删掉。
+export async function getStaticPaths() {
+	const posts = await getCollection("posts");
+	const prefix = "ai/comfyui-workflow/";
+	return posts
+		.filter((post) => post.id.startsWith(prefix))
+		.map((post) => ({
+			params: { slug: post.id.slice(prefix.length) },
+			props: { target: `/posts/${post.id}/` },
+		}));
+}
+
+const { target } = Astro.props;
+return Astro.redirect(target);
+---
