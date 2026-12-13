@@ -114,7 +114,7 @@ function stripHtmlComments(raw: string): string {
             class="chat-sticker chat-sticker--{cat} chat-sticker--inline select-none"
           />
         {:else}
-          <ChatImagePreview src={safeSrc} alt={formatStickerAttachmentAlt(imgTok.text) || "图片"} metadata={imageDimensions?.[safeSrc]} inline />
+          <ChatImagePreview src={safeSrc} alt="图片" metadata={imageDimensions?.[safeSrc]} inline />
         {/if}
       {:else}
         {imgTok.raw}

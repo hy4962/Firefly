@@ -1571,7 +1571,7 @@ onDestroy(() => {
           <ChatImagePreview
             src={att.url}
             thumbnailSrc={att.thumbnailUrl}
-            alt={att.name || "聊天图片"}
+            alt="聊天图片"
             metadata={att}
           />
         {:else if att.type === "audio"}
