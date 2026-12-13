@@ -583,6 +583,18 @@ function customEmoteOf(content) {
 	return null;
 }
 
+// m.image 的 body 常常是文件名兜底（规范允许，Element 也把文件名写进 body）。
+// body 等于 content.filename、形如裸文件名、或默认占位时，不当正文显示。
+const IMAGE_BODY_FALLBACK_RE = /^\S.*\.(?:png|jpe?g|gif|webp|bmp|svg|avif|heic|heif|tiff?)$/i;
+function isImageBodyFallback(content, text) {
+	const value = String(text || "").trim();
+	if (!value) return true;
+	const fn = typeof content.filename === "string" ? content.filename.trim() : "";
+	if (fn && value === fn) return true;
+	if (value === "图片" || value === "发了一张图片") return true;
+	return IMAGE_BODY_FALLBACK_RE.test(value);
+}
+
 function normalize(ev, members, c, base, eventMap) {
 	const content = ev.content || {};
 	if (!content.body && !content.url) return null;
@@ -725,7 +737,12 @@ function normalize(ev, members, c, base, eventMap) {
 		text = emote.code || text;
 	} else if ((content.msgtype === "m.image" || isSticker) && content.url) {
 		image = `${base}/api/media?u=${enc(content.url)}`;
-		text = text || (isSticker ? "发了一个表情" : "发了一张图片");
+		if (isSticker) {
+			text = text || "发了一个表情";
+		} else if (isImageBodyFallback(content, text)) {
+			// 和 video/audio/file 同一套处理：body 只是文件名或占位时不当正文显示。
+			text = "";
+		}
 	}
 	// 规范表情（formatted_body 的 img）与旧版 m.image 标记统一成前端的 emoticon 布尔
 	const emoticon = !!emote;
@@ -2732,6 +2749,8 @@ async function handleSend(c, request, token, room) {
 		};
 	} else if (imageUrl) {
 		content = { msgtype: "m.image", body: text || filename || "图片", url: imageUrl };
+		// v1.10 模式对齐 video/audio/file：原始文件名单独存，接收端靠它剥离正文。
+		if (filename) content.filename = filename;
 	} else if (videoUrl) {
 		// 规范（m.video）：url 放视频本体，info 是 VideoInfo（w/h/duration/mimetype/size）。
 		// v1.10 起 body 可以是说明文字，原始文件名单独放 filename。
