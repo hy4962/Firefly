@@ -228,6 +228,20 @@ export const friendsConfig: FriendLink[] = [
 		weight: -3,
 		enabled: true,
 	},
+	{
+		title: "Levy的博客",
+		imgurl: "https://levy.asia/_nuxt/avatar.DXs9uOgo.webp",
+		desc: "技术、思考与生活碎片",
+		siteurl: "https://levy.asia",
+		rss: "https://levy.asia/rss.xml",
+		// 2026-12-13 邮件申请，已核查：Nuxt 个人技术博客（Java/Go/Docker/LLM），2024 至今持续更新
+		// （最新 12-11），原创内容非采集站，RSS 可用。对方 /links 为 SSR 共 32 条，全站统一
+		// rel="noopener noreferrer nofollow"（站点策略，非针对我方）；我方 https://www.9ll.uk
+		// 已挂在其友链页（链接与头像均已挂上）＝已完成回链。
+		tags: ["Blog"],
+		weight: -4,
+		enabled: true,
+	},
 ];
 
 // 获取启用的友链并进行排序
