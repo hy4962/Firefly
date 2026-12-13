@@ -6,9 +6,21 @@
 		"license": "MIT"
 	},
 	"mg-chao/snow-apps": {
-		"description": "Snow Apps repository, providing source code for Snow Shot and Snow Image Viewer.",
+		"description": "Snow Shot is free, open-source screenshot software and a screen recording tool for Windows and macOS, with annotation, scrolling screenshots, offline OCR and image pinning. 免费开源截图软件，支持截图标注、滚动长截图、离线 OCR、贴图与录屏。",
 		"language": "C++",
 		"avatarUrl": "https://avatars.githubusercontent.com/u/87016106?v=4",
 		"license": "NOASSERTION"
+	},
+	"qwc-ch/firefly": {
+		"description": null,
+		"language": "Astro",
+		"avatarUrl": "https://avatars.githubusercontent.com/u/225119585?v=4",
+		"license": "MIT"
+	},
+	"yetone/magpie": {
+		"description": "Pool every plan you pay for — Claude, ChatGPT, Copilot, GLM Coding Plan, Kimi Code and more — and use them in any agent: Claude Code, Codex, Claude Desktop… When one runs out, the next takes over.",
+		"language": "Go",
+		"avatarUrl": "https://avatars.githubusercontent.com/u/1206493?v=4",
+		"license": "MIT"
 	}
 }
