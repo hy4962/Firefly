@@ -102,7 +102,7 @@ function handleLoad(event: Event & { currentTarget: HTMLImageElement }) {
     bind:this={imageLink}
     data-chat-image={src}
     data-no-swup
-    class="{inline ? 'inline-flex align-top my-1' : 'flex w-fit'} min-w-0 max-w-full overflow-hidden rounded-lg border border-black/10 dark:border-white/10 cursor-zoom-in"
+    class="{inline ? 'inline-flex align-top my-1' : 'flex w-fit'} min-w-0 max-w-full overflow-hidden rounded-lg cursor-zoom-in"
     aria-busy={openingSrc === src}
     onclick={showImage}
   >
