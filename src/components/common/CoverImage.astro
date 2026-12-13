@@ -240,11 +240,38 @@ const remoteReferrerPolicy =
 			const showError = () => {
 				container.setAttribute('data-loading', 'false');
 				container.setAttribute('data-error', 'true');
+				// 本地图失败时给更直白的文案，远程图沿用原有提示
+				const msg = container.querySelector('.error-message span');
+				if (msg && img.dataset.remote !== 'true') {
+					msg.textContent = '封面加载失败';
+				}
 			};
 
-			// 统一的错误处理：尝试下一个API或显示错误提示
+			// 本地图（构建哈希资源）失败重试一次：旧 HTML 引用已删除的旧哈希、
+			// 或边缘缓存缓存了过期 404 时，穿透查询串可以救回来；
+			// 再失败就显示错误状态，不再静默留着 LQIP 渐变假装占位。
+			let localRetried = false;
+			const retryLocal = () => {
+				if (localRetried) {
+					showError();
+					return;
+				}
+				localRetried = true;
+				const busted = img.src + (img.src.includes('?') ? '&' : '?') + '_cb=' + Date.now();
+				img.addEventListener('load', hideLoading, { once: true });
+				img.addEventListener('error', onError, { once: true });
+				// <picture> 里 <source srcset> 优先级高于 img.src，同步改掉否则重试不生效
+				const source = img.closest('picture')?.querySelector('source');
+				if (source) source.srcset = busted;
+				img.src = busted;
+			};
+
+			// 统一的错误处理：本地图穿透重试，远程图尝试下一个API，最后显示错误提示
 			const onError = () => {
-				if (img.dataset.remote !== 'true') return;
+				if (img.dataset.remote !== 'true') {
+					retryLocal();
+					return;
+				}
 
 				if (currentApiIndex < apiUrls.length) {
 					// 先绑定好事件，再更换src
