@@ -267,6 +267,7 @@ class TeaBridgeSocket extends EventTarget {
 	private closed = false;
 	private jukeSocket: WebSocket | null = null;
 	private seenRedactions = new Set<string>();
+	private pinnedKey = "";
 	private typingSnapshot = "";
 	private receiptSnapshot = "";
 	private pollVotes = new Map<string, Record<string, string[]>>();
@@ -354,17 +355,18 @@ class TeaBridgeSocket extends EventTarget {
 		try {
 			// 不要让 /api/sync 卡住首屏：联邦房间的首次 sync 可能几十秒才回，
 			// 先把 /api/history 的最近消息渲染出来，再开长轮询补增量。
-			const [roomData, historyData, pinData] = await Promise.all([
-				this.getJson(`/api/room?room=${encodeURIComponent(this.backendRoomId())}`),
+			// 首屏只等聊天记录：/api/room 与 /api/pins 冷启动要翻联邦历史，
+			// 以前 Promise.all 让三者里最慢的一个卡住首屏；现在成员、置顶、
+			// 房间 meta 在首屏后用后台补丁补上，pollMembers 每 12 秒还会自愈。
+			const cap = (p: Promise<any>, ms: number) =>
+				Promise.race([p, new Promise((r) => setTimeout(() => r(null), ms))]);
+			const historyData = await cap(
 				this.getJson(
 					`/api/history?room=${encodeURIComponent(this.backendRoomId())}&limit=50`,
 				).catch(() => null),
-				this.getJson(`/api/pins?room=${encodeURIComponent(this.backendRoomId())}`).catch(
-					() => ({ pins: [] }),
-				),
-			]);
+				7000,
+			);
 			if (this.closed) return;
-			const members = Array.isArray(roomData?.members) ? roomData.members.map(mapMember) : [];
 			let self: unknown = null;
 			if (this.token && typeof localStorage !== "undefined") {
 				try {
@@ -395,9 +397,6 @@ class TeaBridgeSocket extends EventTarget {
 				rawMessages.map((m: any) => mapMessage(m, ++this.msgSeq)),
 				syncEdits,
 			);
-			const pinnedDetails = Array.isArray(pinData?.pins)
-				? pinData.pins.map((message: any) => mapMessage(message, ++this.msgSeq))
-				: [];
 			for (const message of messages) {
 				if (message.kind === "poll" && message.poll) {
 					this.pollVotes.set(message.msgUid, message.poll.votes || {});
@@ -414,29 +413,24 @@ class TeaBridgeSocket extends EventTarget {
 					? historyHasOlder
 					: messages.length >= 40,
 				oldestHistoryId: messages[0]?.id || 0,
-				members,
+				members: [],
 				observers: [],
 				observerCount: 0,
-				totalCount: Number(roomData?.online || members.length || 0),
-				totalChatters: Number(roomData?.totalChatters || 0),
-				pinnedUids: pinnedDetails.map((message: any) => message.msgUid),
-				pinnedDetails,
+				totalCount: 0,
+				totalChatters: 0,
+				pinnedUids: [],
+				pinnedDetails: [],
 				music: EMPTY_MUSIC,
 				serverTime: Date.now(),
-				topic: String(roomData?.room?.desc || ""),
-				roomAvatar: String(roomData?.room?.avatar || ""),
-				matrixRoomName: String(roomData?.room?.name || ""),
-				roomMeta: roomData?.room
-					? {
-							name: String(roomData.room.name || this.room),
-							subtitle: String(roomData.room.desc || ""),
-							avatar: String(roomData.room.avatar || ""),
-						}
-					: undefined,
+				topic: "",
+				roomAvatar: "",
+				matrixRoomName: "",
+				roomMeta: undefined,
 			});
 			if (self && this.jukeSocket?.readyState === 1) {
 				this.jukeSocket.send(JSON.stringify({ type: "auth", user: self }));
 			}
+			void this.loadRoomMeta();
 			void this.poll();
 			void this.pollMembers();
 		} catch (err) {
@@ -552,6 +546,76 @@ class TeaBridgeSocket extends EventTarget {
 		}
 	}
 
+	// 首屏之后补齐房间成员、置顶与房间 meta：这些都能晚到，
+	// 任何一个慢都不再拖住聊天记录的首屏。
+	private async loadRoomMeta() {
+		const cap = (p: Promise<any>, ms: number) =>
+			Promise.race([p, new Promise((r) => setTimeout(() => r(null), ms))]);
+		const [roomData, pinData] = await Promise.all([
+			cap(
+				this.getJson(`/api/room?room=${encodeURIComponent(this.backendRoomId())}`).catch(
+					() => null,
+				),
+				4000,
+			),
+			cap(
+				this.getJson(`/api/pins?room=${encodeURIComponent(this.backendRoomId())}`).catch(
+					() => ({ pins: [] }),
+				),
+				4000,
+			),
+		]);
+		if (this.closed) return;
+		if (roomData) {
+			const members = Array.isArray(roomData.members) ? roomData.members.map(mapMember) : [];
+			this.emit({
+				type: "presence:update",
+				roomId: this.room,
+				members,
+				observers: [],
+				observerCount: 0,
+				totalCount: Number(roomData.online || members.length || 0),
+				totalChatters: Number(roomData.totalChatters || 0),
+			});
+			const desc = String(roomData.room?.desc || "");
+			this.emit({ type: "chat:topic_update", roomId: this.room, topic: desc });
+			this.emit({
+				type: "chat:room_avatar_update",
+				roomId: this.room,
+				avatar: String(roomData.room?.avatar || ""),
+			});
+			this.emit({
+				type: "chat:room_name_update",
+				roomId: this.room,
+				matrixRoomName: String(roomData.room?.name || ""),
+			});
+			this.emit({
+				type: "chat:room_meta_update",
+				roomId: this.room,
+				roomMeta: {
+					name: String(roomData.room?.name || this.room),
+					subtitle: desc,
+					avatar: String(roomData.room?.avatar || ""),
+				},
+			});
+		}
+		this.pinnedKey = this.emitPinned(pinData);
+	}
+
+	private emitPinned(pinData: any): string {
+		const pinnedDetails = Array.isArray(pinData?.pins)
+			? pinData.pins.map((message: any) => mapMessage(message, ++this.msgSeq))
+			: [];
+		const uids = pinnedDetails.map((message: any) => String(message.msgUid));
+		this.emit({
+			type: "chat:pinned_update",
+			roomId: this.room,
+			pinnedUids: uids,
+			pinnedDetails,
+		});
+		return uids.join("|");
+	}
+
 	private async pollMembers() {
 		while (!this.closed) {
 			try {
@@ -570,6 +634,21 @@ class TeaBridgeSocket extends EventTarget {
 				});
 			} catch {
 				// 成员列表暂时拿不到时保留上一次快照。
+			}
+			// 置顶后台构建可能比首屏补丁晚完成：每 12 秒顺带校一次，
+			// 名单变了才补发，避免无意义重渲染。
+			try {
+				const pinData = await this.getJson(
+					`/api/pins?room=${encodeURIComponent(this.backendRoomId())}`,
+				);
+				const probe = (Array.isArray(pinData?.pins) ? pinData.pins : [])
+					.map((p: any) => String(p.id || ""))
+					.join("|");
+				if (probe !== this.pinnedKey) {
+					this.pinnedKey = this.emitPinned(pinData);
+				}
+			} catch {
+				// 置顶拿不到时保留上一次快照。
 			}
 			await sleep(12_000);
 		}
@@ -668,6 +747,7 @@ class TeaBridgeSocket extends EventTarget {
 				this.room = String(packet.roomId || "lobby");
 				this.since = "";
 				this.msgSeq = 0;
+				this.pinnedKey = "";
 				this.seenRedactions.clear();
 				this.typingSnapshot = "";
 				this.receiptSnapshot = "";

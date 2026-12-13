@@ -1882,7 +1882,9 @@ async function buildHistory(c, room, limit, base, token) {
 // 12 秒新鲜 / 5 分钟陈旧缓存：命中就秒回，陈旧命中后台刷新；上游卡住时
 // 最多等 6 秒就吐缓存，不再把整页拖过边缘节点的 30 秒超时。
 const HISTORY_TTL = 12_000;
-const HISTORY_STALE_TTL = 300_000;
+// 茶室安静时两次进房间隔经常超过陈旧窗口，冷构建会把首屏拖到 6 秒 race 上限。
+// 窗口放宽到 30 分钟 + 4 分钟保活刷新，进房命中新鲜/陈旧缓存都是毫秒级回包。
+const HISTORY_STALE_TTL = 1_800_000;
 const historyCache = new Map();
 const historyInflight = new Map();
 let historyWarmStarted = false;
@@ -1895,6 +1897,7 @@ function refreshHistory(c, room, limit, base, token) {
 	const task = buildHistory(c, room, limit, base, token)
 		.then((payload) => {
 			historyCache.set(key, { at: Date.now(), payload });
+			schedulePersist();
 			return payload;
 		})
 		.catch(() => null)
@@ -1904,6 +1907,7 @@ function refreshHistory(c, room, limit, base, token) {
 }
 
 async function handleHistory(c, url, base, token) {
+	await persistReady;
 	const room = roomOf(c, url);
 	const limit = Math.min(Number(url.searchParams.get("limit") || 50) || 50, LIMITS.history);
 	const key = historyKey(room, limit);
@@ -1932,15 +1936,89 @@ async function handleHistory(c, url, base, token) {
 	});
 }
 
+function entryRooms(c) {
+	return [
+		{ key: "lobby", id: c.room, ...ROOM_META.lobby },
+		{ key: "chat", id: c.chatRoom, ...ROOM_META.chat },
+	];
+}
+
 function warmHistory(c, base) {
 	if (historyWarmStarted) return;
 	historyWarmStarted = true;
-	for (const room of [
-		{ key: "lobby", id: c.room, ...ROOM_META.lobby },
-		{ key: "chat", id: c.chatRoom, ...ROOM_META.chat },
-	]) {
-		for (const limit of [60, 80]) void refreshHistory(c, room, limit, base, c.bridgeToken);
+	for (const room of entryRooms(c)) {
+		// 前端进房实际请求 limit=50；60/80 是翻页用的，三个都要预热，
+		// 否则进房那把钥匙永远是冷的。
+		for (const limit of [50, 60, 80]) void refreshHistory(c, room, limit, base, c.bridgeToken);
+		const url = { searchParams: new URLSearchParams({ room: room.key }) };
+		void refreshRoom(c, base, room, url, `${room.key}:full`);
+		void refreshPins(c, url, base, room.id);
 	}
+}
+
+// ── 进房缓存保活与落盘 ──────────────────────────────────────────────
+// 安静茶室两次进房间隔常超过缓存陈旧窗口，每次进房都撞冷构建：
+// /api/room 与 /api/pins 的联邦 /messages 扫描加 presence 探测会顶到 6 秒 race 上限，
+// 首屏被 Promise.all 一起拖住。保活每 4 分钟刷一次三件进房缓存，
+// 无论何时进房命中的都是毫秒级新鲜/陈旧命中；落盘让重启、发版后也不丢。
+const KEEPALIVE_INTERVAL = 240_000;
+let lastBase = "";
+let keepaliveStarted = false;
+
+function startKeepalive(c) {
+	if (keepaliveStarted) return;
+	keepaliveStarted = true;
+	const timer = setInterval(() => {
+		const base = lastBase || "https://tea.0dm.cn";
+		for (const room of entryRooms(c)) {
+			const url = { searchParams: new URLSearchParams({ room: room.key }) };
+			void refreshHistory(c, room, 50, base, c.bridgeToken);
+			void refreshRoom(c, base, room, url, `${room.key}:full`);
+			void refreshPins(c, url, base, room.id);
+		}
+	}, KEEPALIVE_INTERVAL);
+	timer.unref?.();
+}
+
+// /app 是只读 bind mount，但 docker restart 不清容器可写层，
+// 而发版流程恰好就是「覆盖 handler.mjs + restart」，落 /tmp 就能跨发版。
+const PERSIST_FILE = "/tmp/tea-bridge-persist.json";
+const persistReady = (async () => {
+	try {
+		const fs = await import("node:fs/promises");
+		const raw = JSON.parse(await fs.readFile(PERSIST_FILE, "utf8"));
+		const now = Date.now();
+		for (const [key, entry] of raw.history || []) {
+			if (entry && now - entry.at < HISTORY_STALE_TTL) historyCache.set(key, entry);
+		}
+		for (const [key, entry] of raw.room || []) {
+			if (entry && now - entry.at < STALE_TTL) roomCache.set(key, entry);
+		}
+		if (raw.pin?.key && now - raw.pin.at < STALE_TTL) {
+			pinCache.at = raw.pin.at;
+			pinCache.key = raw.pin.key;
+			pinCache.pins = raw.pin.pins || [];
+		}
+	} catch (_) {}
+})();
+
+let persistTimer = null;
+function schedulePersist() {
+	if (persistTimer) return;
+	const timer = setTimeout(async () => {
+		persistTimer = null;
+		try {
+			const fs = await import("node:fs/promises");
+			const data = {
+				history: [...historyCache.entries()],
+				room: [...roomCache.entries()],
+				pin: { at: pinCache.at, key: pinCache.key, pins: pinCache.pins },
+			};
+			await fs.writeFile(PERSIST_FILE, JSON.stringify(data));
+		} catch (_) {}
+	}, 1000);
+	timer.unref?.();
+	persistTimer = timer;
 }
 
 async function handleSync(c, url, base, token) {
@@ -2153,6 +2231,7 @@ function refreshRoom(c, base, room, url, key) {
 	const task = buildRoom(c, base, room, url)
 		.then((payload) => {
 			roomCache.set(key, { at: Date.now(), payload });
+			schedulePersist();
 			return payload;
 		})
 		.catch(() => null)
@@ -2162,6 +2241,7 @@ function refreshRoom(c, base, room, url, key) {
 }
 
 async function handleRoom(c, base, room, url) {
+	await persistReady;
 	const key = roomKey(room, url);
 	const hit = roomCache.get(key);
 	const age = hit ? Date.now() - hit.at : Infinity;
@@ -2374,7 +2454,7 @@ async function buildThreads(c, url, base) {
 	}
 }
 
-const STALE_TTL = 300_000;
+const STALE_TTL = 1_800_000;
 const threadInflight = new Map();
 function refreshThreads(c, url, base, key) {
 	const running = threadInflight.get(key);
@@ -2508,6 +2588,7 @@ function refreshPins(c, url, base, key) {
 			pinCache.at = Date.now();
 			pinCache.key = key;
 			pinCache.pins = pins;
+			schedulePersist();
 			return pins;
 		})
 		.catch(() => null)
@@ -2517,6 +2598,7 @@ function refreshPins(c, url, base, key) {
 }
 
 async function handlePins(c, url, base) {
+	await persistReady;
 	const key = roomOf(c, url).id;
 	const age = pinCache.key === key ? Date.now() - pinCache.at : Infinity;
 	if (age < 60_000) return json(200, { ok: true, pins: pinCache.pins });
@@ -4074,8 +4156,10 @@ export async function handleRequest(request, env = {}) {
 	// 任何带访客 token 的请求都算一次心跳；whoami 有 5 分钟缓存，不额外打请求
 	if (visitorToken) whoAmI(c, visitorToken).then(touchSeen).catch(() => {});
 	const base = requestOrigin(request);
-	// 首个请求到达就后台预热进房必用的历史缓存，别等访客自己撞上慢速 /messages。
+	lastBase = base;
+	// 首个请求到达就后台预热进房必用的三件缓存，别等访客自己撞上慢速 /messages。
 	warmHistory(c, base);
+	startKeepalive(c);
 
 	let out;
 	try {
