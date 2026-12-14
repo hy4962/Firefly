@@ -376,7 +376,7 @@ class TeaBridgeSocket extends EventTarget {
 				7000,
 			);
 			if (this.closed) return;
-			let self: unknown = null;
+			let self: any = null;
 			if (this.token && typeof localStorage !== "undefined") {
 				try {
 					self = JSON.parse(localStorage.getItem("fireflyChatSessionUser") || "null");
@@ -384,6 +384,11 @@ class TeaBridgeSocket extends EventTarget {
 					self = null;
 				}
 			}
+			// localStorage 里存的聊天用户可能是旧账号（先访客入座、后又用留言板登录，
+			// 或换过邮箱），发消息用的却是当前 token 的账号 —— userKey 对不上时，
+			// 自己的消息会被判成「别人说的」，气泡全贴左边。
+			// 桥接在 history / sync 外层回了 self.id（token 的真实身份），以它为准。
+			let authorityId = String(historyData?.self?.id || "");
 			let rawMessages = Array.isArray(historyData?.messages)
 				? historyData.messages
 				: [];
@@ -400,7 +405,11 @@ class TeaBridgeSocket extends EventTarget {
 					? syncData.messages
 					: [];
 				syncEdits = Array.isArray(syncData?.edits) ? syncData.edits : [];
+				authorityId = authorityId || String(syncData?.self?.id || "");
 				historyFallback = false;
+			}
+			if (self && authorityId && String(self.userKey || "") !== authorityId) {
+				self = { ...self, userKey: authorityId };
 			}
 			const messages = applyEdits(
 				rawMessages.map((m: any) => mapMessage(m, ++this.msgSeq)),
@@ -437,7 +446,9 @@ class TeaBridgeSocket extends EventTarget {
 				roomMeta: undefined,
 			});
 			if (self && this.jukeSocket?.readyState === 1) {
-				this.jukeSocket.send(JSON.stringify({ type: "auth", user: self }));
+				this.jukeSocket.send(
+					JSON.stringify({ type: "auth", user: self, token: this.token || undefined }),
+				);
 			}
 			void this.loadRoomMeta();
 			void this.poll();

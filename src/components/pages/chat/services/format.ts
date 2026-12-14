@@ -181,7 +181,14 @@ export function isChatMessageFromCurrentUser(
 	currentUser: Pick<ChatSessionUser, "userKey" | "isAdmin"> | null | undefined,
 ): boolean {
 	if (!currentUser) return false;
-	if (msg.userKey === currentUser.userKey) return true;
+	// 同一个 Matrix 账号在不同链路里可能带 `matrix:` 前缀（外站消息映射时加的），
+	// 直接比字符串会把「自己发的」判成「别人发的」，气泡就跑左边去了。
+	const key = (value?: string) => {
+		const raw = String(value || "").trim();
+		return raw.startsWith("matrix:") ? raw.slice("matrix:".length) : raw;
+	};
+	const mine = key(msg.userKey);
+	if (mine && mine === key(currentUser.userKey)) return true;
 	return Boolean(currentUser.isAdmin && isSiteAdminIdentity(msg));
 }
 

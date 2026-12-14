@@ -1915,6 +1915,20 @@ function refreshHistory(c, room, limit, base, token) {
 	return task;
 }
 
+// 历史/同步缓存按房间共享，不能把「谁在问」写进缓存体；
+// 但前端判「这条是不是我自己发的」只能靠 token 的真实身份 ——
+// 浏览器里存着的聊天用户可能是旧账号（例如先以访客入座、后又用留言板登录），
+// userKey 和 token 对不上时自己的气泡就会贴到左边。
+// 所以每次响应外层补一份 self.id（只取 whoami，命中 5 分钟缓存，几乎零成本）。
+async function withSelfId(c, token, payload) {
+	if (!token || !payload) return payload;
+	let id = "";
+	try {
+		id = await whoAmI(c, token);
+	} catch (_) {}
+	return id ? { ...payload, self: { id } } : payload;
+}
+
 async function handleHistory(c, url, base, token) {
 	await persistReady;
 	const room = roomOf(c, url);
@@ -1922,10 +1936,10 @@ async function handleHistory(c, url, base, token) {
 	const key = historyKey(room, limit);
 	const hit = historyCache.get(key);
 	const age = hit ? Date.now() - hit.at : Infinity;
-	if (age < HISTORY_TTL) return json(200, hit.payload);
+	if (age < HISTORY_TTL) return json(200, await withSelfId(c, token, hit.payload));
 	if (hit && age < HISTORY_STALE_TTL) {
 		void refreshHistory(c, room, limit, base, token);
-		return json(200, hit.payload);
+		return json(200, await withSelfId(c, token, hit.payload));
 	}
 	const running = historyInflight.get(key);
 	const payload = running
@@ -1934,7 +1948,7 @@ async function handleHistory(c, url, base, token) {
 				refreshHistory(c, room, limit, base, token),
 				new Promise((resolve) => setTimeout(() => resolve(null), 6000)),
 			]);
-	if (payload) return json(200, payload);
+	if (payload) return json(200, await withSelfId(c, token, payload));
 	return json(200, {
 		ok: true,
 		room: { key: room.key, name: room.name, desc: room.desc },
@@ -2116,6 +2130,7 @@ async function handleSync(c, url, base, token) {
 		reactions: reactionUpdates,
 		receipts,
 		redactions,
+		...(me ? { self: { id: me } } : {}),
 	});
 }
 
