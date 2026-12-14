@@ -41,6 +41,69 @@ const allowOrigins = new Set(
 );
 const YTDLP_PATH = process.env.YTDLP_PATH || "/usr/local/bin/yt-dlp";
 
+// ── 站长身份：只认服务端查到的事实 ──────────────────────────────────
+// 客户端在 WS auth 包里自报的 isAdmin 是可伪造的；而且早先 HTTP 侧（改轮播、改别人的歌单）
+// 只查 usersByToken 缓存，缓存又要靠 WS URL 带 token 才会写入 —— 结果站长点了保存永远 403。
+// 这里自己拿 bearer token 去问 Matrix / 留言板，判定结果缓存 5 分钟。
+const MATRIX_HS = (process.env.MATRIX_HS || "https://matrix.0dm.cn").replace(/\/+$/, "");
+const WALINE_API = (process.env.WALINE_API || "https://waline.0dm.cn").replace(/\/+$/, "");
+const OWNER_ID = process.env.OWNER_ID || "@heyuan:matrix.0dm.cn";
+const MATRIX_ROOMS = {
+	lobby: process.env.ROOM_ID || "!CKQYQ95MT69FlskJmkcEbSmkd72I6CTgnf_nITckm4I",
+	chat: process.env.CHAT_ROOM_ID || "!SKwkPyDSYsvMsjJWCi:matrix.0dm.cn",
+	interconnect: process.env.ROOM_ID || "!CKQYQ95MT69FlskJmkcEbSmkd72I6CTgnf_nITckm4I",
+};
+const adminCache = new Map();
+
+async function fetchJsonQuiet(url, headers, ms = 5000) {
+	try {
+		const res = await fetch(url, { headers, signal: AbortSignal.timeout(ms) });
+		if (!res.ok) return null;
+		return await res.json();
+	} catch {
+		return null;
+	}
+}
+
+/**
+ * token 可能是 Matrix 座位 token，也可能是留言板 JWT（走 Waline 登录时前端就带这个）。
+ * 两条路都要能认出站长：Matrix 靠 power_levels / OWNER_ID，留言板靠 administrator 身份。
+ */
+async function resolveAdmin(token, roomKey) {
+	if (!token) return false;
+	const ck = `${roomKey}|${token}`;
+	const hit = adminCache.get(ck);
+	if (hit && Date.now() - hit.at < 5 * 60_000) return hit.admin;
+
+	const auth = { Authorization: `Bearer ${token}` };
+	let admin = false;
+	const who = await fetchJsonQuiet(`${MATRIX_HS}/_matrix/client/v3/account/whoami`, auth);
+	if (who?.user_id) {
+		if (OWNER_ID && who.user_id === OWNER_ID) {
+			admin = true;
+		} else {
+			const roomId = MATRIX_ROOMS[roomKey] || MATRIX_ROOMS.lobby;
+			const pl = await fetchJsonQuiet(
+				`${MATRIX_HS}/_matrix/client/v3/rooms/${encodeURIComponent(roomId)}/state/m.room.power_levels/`,
+				auth,
+			);
+			const users = pl?.users || {};
+			admin = Number(users[who.user_id] ?? pl?.users_default ?? 0) >= 50;
+		}
+	} else {
+		const payload = await fetchJsonQuiet(`${WALINE_API}/api/token`, {
+			...auth,
+			"User-Agent": "tea-bridge/juke-admin",
+		});
+		const kind = String(payload?.data?.type || "").toLowerCase();
+		admin = payload?.errno === 0 && (kind === "administrator" || kind === "admin");
+	}
+
+	if (adminCache.size > 500) adminCache.clear();
+	adminCache.set(ck, { at: Date.now(), admin });
+	return admin;
+}
+
 function readCyapiKey() {
 	if (process.env.CYAPI_KEY) return process.env.CYAPI_KEY;
 	try {
@@ -262,23 +325,27 @@ function favoriteTrack(trackId) {
 	return { ...entry.track, favCount: Object.keys(entry.users || {}).length, lastFavoritedAt: Math.max(0, ...Object.values(entry.users || {}).map((u) => u.createdAt || 0)), favoritedUsers: favoriteUsersFor(trackId) };
 }
 
-function requestUser(req, body) {
+async function requestUser(req, body, roomKey) {
 	const auth = String(req.headers.authorization || "");
 	const token = auth.toLowerCase().startsWith("bearer ") ? auth.slice(7).trim() : "";
 	if (!token) return null;
-	const cached = usersByToken.get(token);
-	if (cached) return cached;
 	const kind = String(req.headers["x-auth-kind"] || "waline");
-	return {
-		userKey: body?.userKey || `${kind}:${token.slice(0, 12)}`,
-		authType: kind === "guest" ? "guest" : "waline",
-		name: body?.userName || "茶友",
-		avatar: body?.userAvatar || "",
-		url: "",
-		badge: "茶友",
-		badgeType: "tag",
-		isAdmin: false,
-	};
+	const cached = usersByToken.get(token);
+	const user = cached
+		? { ...cached }
+		: {
+				userKey: body?.userKey || `${kind}:${token.slice(0, 12)}`,
+				authType: kind === "guest" ? "guest" : "waline",
+				name: body?.userName || "茶友",
+				avatar: body?.userAvatar || "",
+				url: "",
+				badge: "茶友",
+				badgeType: "tag",
+				isAdmin: false,
+			};
+	// 自报的 isAdmin 一律覆盖成服务端查到的结果。
+	user.isAdmin = await resolveAdmin(token, roomKey);
+	return user;
 }
 
 function json(res, status, data) {
@@ -646,7 +713,7 @@ export async function handleJukeHttp(req, res, url, body) {
 		const roomId = roomOf(url, "chat");
 		if (url.pathname === "/api/music/history") return json(res, 200, handleHistory(roomId, url));
 		const parsedBody = body?.length ? JSON.parse(Buffer.from(body).toString("utf8")) : {};
-		const user = requestUser(req, parsedBody);
+		const user = await requestUser(req, parsedBody, roomId);
 		if (
 			method === "POST" &&
 			(url.pathname === "/api/music/share" || url.pathname === "/api/music/preview")
@@ -837,11 +904,13 @@ export function handleJukeSocket(client, url) {
 		}
 		if (!packet || typeof packet.type !== "string") return;
 		if (packet.type === "auth") {
-			client.user = packet.user && packet.user.userKey
-				? { ...packet.user, isAdmin: Boolean(packet.user.isAdmin) }
-				: null;
-			const token = String(url.searchParams.get("token") || "");
-			if (token && client.user) usersByToken.set(token, client.user);
+			const token = String(url.searchParams.get("token") || packet.token || "");
+			client.user = packet.user && packet.user.userKey ? { ...packet.user } : null;
+			if (client.user) {
+				// 自报的 isAdmin 不可信：带了 token 就按服务端查到的结果写回。
+				client.user.isAdmin = token ? await resolveAdmin(token, client.room) : false;
+				if (token) usersByToken.set(token, client.user);
+			}
 			client.isMuted = false;
 			sendState(client.room, client);
 			broadcastPresence(client.room);

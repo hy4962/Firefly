@@ -72,6 +72,32 @@ export function isSafeImageUrl(raw?: string): string {
 	return "";
 }
 
+// 纯表情成分判定：边缘站点/QQ 桥接常把「表情 token 或 emoji 字符」和「同一张表情图片」
+// 同时写进一条消息，本地若两样都渲染就会一上一下重复显示。这里识别出这类只做标注用的
+// 表情文本，让调用方在有图片附件时把它丢掉。
+const PURE_EMOJI_CAPTION_RE =
+	/^(?:[\p{Extended_Pictographic}\u{1F1E6}-\u{1F1FF}\u{1F3FB}-\u{1F3FF}\u200d\uFE0F\u20e3\s])+$/u;
+const HAS_EMOJI_RE = /[\p{Extended_Pictographic}\u{1F1E6}-\u{1F1FF}]/u;
+
+export function isRedundantStickerCaption(
+	content: string,
+	stickerMap: Map<string, StickerItem>,
+): boolean {
+	const trimmed = (content || "").trim();
+	if (!trimmed) return false;
+
+	const withoutTokens = trimmed.replace(buildStickerTokenRegex(), (token) =>
+		resolveExternalOrLocalSticker(token, stickerMap) ? "" : token,
+	);
+	if (!withoutTokens.trim()) return true;
+
+	return (
+		trimmed.length <= 32 &&
+		HAS_EMOJI_RE.test(trimmed) &&
+		PURE_EMOJI_CAPTION_RE.test(trimmed)
+	);
+}
+
 export function getChatMessageAttachments(
 	message: Pick<ChatMessageRecord, "attachments" | "content">,
 	stickerMap: Map<string, StickerItem>,

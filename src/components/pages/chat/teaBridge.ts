@@ -295,12 +295,21 @@ class TeaBridgeSocket extends EventTarget {
 		if (!nativeWebSocket) return;
 		this.jukeSocket?.close();
 		const wsBase = this.base.replace(/^http/, "ws");
+		// 带上 token：网关要靠它去 Matrix / 留言板核实站长身份，
+		// 不带的话改轮播、改别人歌单这类站长操作一律被拒。
+		const tokenQuery = this.token ? `&token=${encodeURIComponent(this.token)}` : "";
 		const socket = new nativeWebSocket(
-			`${wsBase}/juke/ws?room=${encodeURIComponent(this.backendRoomId())}`,
+			`${wsBase}/juke/ws?room=${encodeURIComponent(this.backendRoomId())}${tokenQuery}`,
 		);
 		this.jukeSocket = socket;
 		socket.addEventListener("open", () => {
-			socket.send(JSON.stringify({ type: "auth", user: this.readStoredUser() }));
+			socket.send(
+				JSON.stringify({
+					type: "auth",
+					user: this.readStoredUser(),
+					token: this.token || undefined,
+				}),
+			);
 		});
 		socket.addEventListener("message", (event) => {
 			if (typeof event.data !== "string") return;
@@ -730,7 +739,9 @@ class TeaBridgeSocket extends EventTarget {
 				if (token) this.token = token;
 				const user = this.readStoredUser();
 				if (this.jukeSocket?.readyState === 1) {
-					this.jukeSocket.send(JSON.stringify({ type: "auth", user }));
+					this.jukeSocket.send(
+						JSON.stringify({ type: "auth", user, token: this.token || undefined }),
+					);
 				}
 				this.emit({
 					type: "auth:result",

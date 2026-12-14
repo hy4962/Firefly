@@ -81,7 +81,7 @@ const cfg = (env) => ({
 	siteName: env.SITE_NAME || DEFAULTS.SITE_NAME,
 	siteUrl: env.SITE_URL || DEFAULTS.SITE_URL,
 	prefix: env.IDENTITY_PREFIX || DEFAULTS.IDENTITY_PREFIX,
-	ownerId: env.OWNER_ID || "",
+	ownerId: env.OWNER_ID || DEFAULTS.OWNER_ID,
 	walineApi: env.WALINE_API || "", 
 	origins: (env.ALLOW_ORIGINS || DEFAULTS.ALLOW_ORIGINS).split(",").map((s) => s.trim()).filter(Boolean),
 });

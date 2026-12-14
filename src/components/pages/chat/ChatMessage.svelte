@@ -48,7 +48,10 @@ import {
 } from "./chatClient";
 import type { InterconnectSite } from "./chatConfig";
 import { positionChatFloating } from "./chatFloating";
-import { getChatMessageAttachments } from "./chatMarkdown";
+import {
+	getChatMessageAttachments,
+	isRedundantStickerCaption,
+} from "./chatMarkdown";
 import { provideChatMediaRetry } from "./chatMediaRetry";
 import {
 	QUICK_REACTION_PRESETS,
@@ -331,8 +334,19 @@ function retryMessageMedia(event: MouseEvent) {
 	for (const retry of [...mediaRetries]) retry();
 }
 
+const hasImageAttachment = $derived(
+	(message.attachments ?? []).some(
+		(att) => att.type === "image" && !att.isSticker,
+	),
+);
+// 跨站消息常把表情 token/emoji 文案和表情图片一起发过来，只保留图片，避免重复显示。
+const displayContent = $derived(
+	hasImageAttachment && isRedundantStickerCaption(message.content, stickerMap)
+		? ""
+		: message.content,
+);
 const segments = $derived(
-	parseChatSegments(message.content, stickerMap),
+	parseChatSegments(displayContent, stickerMap),
 );
 
 const stickerSegments = $derived(
@@ -1555,7 +1569,7 @@ onDestroy(() => {
 
 {#snippet renderAttachmentsBlock()}
   {#if safeAttachments.length > 0}
-    <div class="flex flex-col gap-2 {message.replyTo || message.content.trim().length > 0 ? 'mt-2' : ''}">
+    <div class="flex flex-col gap-2 {message.replyTo || displayContent.trim().length > 0 ? 'mt-2' : ''}">
       {#each safeAttachments as att (att.url)}
         {#if att.type === "image" && att.isSticker}
           <div class="inline-block select-none">
@@ -1913,13 +1927,13 @@ onDestroy(() => {
               {:else}
                 <ChatArticleCard data={shareData} isSelf={true} />
               {/if}
-            {:else if message.content.trim().length > 0}
+            {:else if displayContent.trim().length > 0}
               <div class={message.msgType === "emote" ? "italic opacity-90" : message.isEncryptedPlaceholder ? "opacity-75 text-xs" : ""}>
                 {#if message.msgType === "emote"}
                   <span class="font-medium mr-1">* {cleanSenderName || message.name}</span>
                 {/if}
                 <ChatMarkdownContent
-                  content={message.content}
+                  content={displayContent}
                   imageDimensions={message.inlineImageDimensions}
                   stickerMap={stickerMap}
                   mentionEntities={message.mentionEntities}
@@ -2074,13 +2088,13 @@ onDestroy(() => {
               {:else}
                 <ChatArticleCard data={shareData} isSelf={false} />
               {/if}
-            {:else if message.content.trim().length > 0}
+            {:else if displayContent.trim().length > 0}
               <div class={message.msgType === "emote" ? "italic opacity-90" : message.isEncryptedPlaceholder ? "opacity-75 text-xs" : ""}>
                 {#if message.msgType === "emote"}
                   <span class="font-medium mr-1">* {cleanSenderName || message.name}</span>
                 {/if}
                 <ChatMarkdownContent
-                  content={message.content}
+                  content={displayContent}
                   imageDimensions={message.inlineImageDimensions}
                   stickerMap={stickerMap}
                   mentionEntities={message.mentionEntities}
