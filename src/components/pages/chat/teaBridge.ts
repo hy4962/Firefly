@@ -1056,14 +1056,23 @@ class TeaBridgeSocket extends EventTarget {
 					stage: "save_failed",
 				});
 			}
+			this.emit({ type: "auth:profile_result", ok: false, error: "昵称不能为空" });
 			return;
 		}
+		// 头像要分清「没打算改」和「主动清空」：packet 里带了 avatar 键就照它走，
+		// 哪怕空串；否则沿用本地。以前用 `||` 兜底，清空头像永远清不掉。
+		const avatarInput =
+			Boolean(packet) && Object.hasOwn(packet, "avatar")
+				? String(packet.avatar || "")
+				: String(stored?.avatar || "");
 		try {
 			const data = await this.postJson("/api/profile", {
 				nick,
 				signature: String(packet?.bio || stored?.bio || ""),
 				website: String(packet?.url || stored?.url || ""),
-				avatarUrl: String(packet?.avatar || stored?.avatar || ""),
+				...(Boolean(packet) && Object.hasOwn(packet, "avatar")
+					? { avatarUrl: avatarInput }
+					: {}),
 				status: String(packet?.status || stored?.status || ""),
 				emailNotify: Boolean(packet?.notifyEmail ?? stored?.notifyEmail),
 			});
@@ -1080,17 +1089,27 @@ class TeaBridgeSocket extends EventTarget {
 					stage: "synced",
 				});
 			}
+			// 后端只在真的动过头像时才回 avatar；没回就用本地值，别拿空串把头像抹了。
+			const avatarFromServer =
+				data?.user && Object.hasOwn(data.user, "avatar")
+					? String(data.user.avatar || "")
+					: String(avatarInput || "");
 			const user = {
 				...stored,
 				userKey: String(data?.user?.id || stored?.userKey || ""),
 				name: String(data?.user?.nick || nick),
-				avatar: String(data?.user?.avatar || packet?.avatar || stored?.avatar || ""),
+				avatar: avatarFromServer,
 				url: String(packet?.url || stored?.url || ""),
 				bio: String(packet?.bio || stored?.bio || ""),
 				status: String(data?.user?.status || packet?.status || stored?.status || ""),
 			};
 			this.emit({ type: "auth:result", user, roomId: this.room });
-		} catch {
+			this.emit({ type: "auth:profile_result", ok: true });
+		} catch (error) {
+			const message =
+				error instanceof Error && error.message && error.message !== "profile update failed"
+					? error.message
+					: "资料没保存上，稍后再试";
 			if (requestId) {
 				this.emit({
 					type: "auth:status_result",
@@ -1098,6 +1117,7 @@ class TeaBridgeSocket extends EventTarget {
 					stage: "save_failed",
 				});
 			}
+			this.emit({ type: "auth:profile_result", ok: false, error: message });
 		}
 	}
 

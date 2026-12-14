@@ -106,6 +106,15 @@ function getFixedRoleBadge(user: ChatSessionUser): string {
 	return user.authType === "waline" ? "认证" : "访客";
 }
 
+/** 头像一律存 http(s)：mxc:// 只有桥接的 /api/media 代理能渲染，直接塞给 <img> 是空图。 */
+function toChatAvatarDisplay(raw: string, chatServerUrl: string): string {
+	const value = raw.trim();
+	if (!value) return "";
+	if (!value.startsWith("mxc://")) return value;
+	const base = String(chatServerUrl || "").replace(/\/+$/, "");
+	return base ? `${base}/api/media?u=${encodeURIComponent(value)}` : "";
+}
+
 export class ChatEngine {
 	readonly config: ChatRuntimeConfig;
 	readonly theme: ChatThemeStore;
@@ -854,6 +863,12 @@ export class ChatEngine {
 			}
 			case "auth:status_result": {
 				this.handleStatusResult(packet);
+				break;
+			}
+			case "auth:profile_result": {
+				this.session.showNotice(
+					packet.ok ? "个人资料已更新" : packet.error || "资料没保存上，稍后再试",
+				);
 				break;
 			}
 			case "auth:result": {
@@ -2019,9 +2034,10 @@ export class ChatEngine {
 	private flushPendingProfileUpdate(): void {
 		if (!this.pendingProfileUpdate) return;
 		const packet = this.pendingProfileUpdate;
+		// 这里只负责发出去。成功与否等 /api/profile 真回包（auth:profile_result），
+		// 以前发出去就弹「个人资料已更新」，头像写失败也照样报成功。
 		if (this.sendPacket(packet)) {
 			this.pendingProfileUpdate = null;
-			this.session.showNotice("个人资料已更新");
 		}
 	}
 
@@ -2139,7 +2155,12 @@ export class ChatEngine {
 				? { bio: draft.bio.trim().slice(0, 80) }
 				: {}),
 			...(typeof draft.avatar === "string"
-				? { avatar: draft.avatar.trim().slice(0, 400) }
+				? {
+						avatar: toChatAvatarDisplay(
+							draft.avatar.trim().slice(0, 400),
+							this.config.normalizedChatServer,
+						),
+					}
 				: {}),
 			...(typeof draft.notifyEmail === "boolean"
 				? { notifyEmail: draft.notifyEmail }

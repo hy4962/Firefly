@@ -3201,6 +3201,10 @@ async function handleProfile(c, request, token) {
 	const signature = clean(body.signature, 80);
 	const website = clean(body.website, 120);
 	const avatarUrl = clean(body.avatarUrl, 600);
+	// 带没带 avatarUrl 键，是「要不要动头像」的唯一依据：带了（哪怕空串）才算用户
+	// 主动换/清头像。以前只认 http(s)、mxc 直接跳过，前端拿上传接口给的 mxc 回来
+	// 就成了「提示资料已更新，Matrix profile 里还是旧头像」。
+	const avatarTouched = Object.hasOwn(body, "avatarUrl");
 	const status = clean(body.status, 40);
 	const emailNotify = body.emailNotify === true;
 	// 三档推送：off / mention / all；老客户端只发 push 布尔值，按 mention 兼容
@@ -3222,47 +3226,103 @@ async function handleProfile(c, request, token) {
 		return fail(502, err.error || "改昵称失败");
 	}
 
+	// 头像来源有三种：①上传接口刚给的 mxc://（已经在 Matrix media 里，直接挂）
+	// ②历史数据里 /api/media?u=mxc:// 的自代理地址（提回 mxc，别回头请求自己）
+	// ③真正的外链（下载 → 校验 → 传进 Matrix media）。失败要报出来，不能假装成功。
 	let avatarMxc = "";
-	if (/^https?:\/\//i.test(avatarUrl)) {
-		try {
-			const img = await fetch(avatarUrl, { redirect: "follow" });
-			const type = (img.headers.get("content-type") || "").split(";")[0].trim();
-			if (img.ok && /^image\/(png|jpe?g|gif|webp|avif|bmp)$/.test(type)) {
-				const buf = await img.arrayBuffer();
-				if (buf.byteLength <= 2 * 1024 * 1024) {
-					const up = await mx(c, `/_matrix/media/v3/upload?filename=avatar`, {
-						token,
-						method: "POST",
-						raw: buf,
-						headers: { "Content-Type": type },
-					});
-					const upData = await up.json().catch(() => ({}));
-					if (up.ok && upData.content_uri) {
-						avatarMxc = upData.content_uri;
-						await mx(c, `/_matrix/client/v3/profile/${enc(uid)}/avatar_url`, {
+	let avatarError = "";
+	let avatarStatus = 502;
+	if (avatarTouched && avatarUrl) {
+		const proxied = (() => {
+			try {
+				const inner =
+					new URL(avatarUrl, "https://bridge.invalid").searchParams.get("u") || "";
+				return /^mxc:\/\/[^\s/]+\/[^\s/]+$/.test(inner) ? inner : "";
+			} catch {
+				return "";
+			}
+		})();
+		if (/^mxc:\/\/[^\s/]+\/[^\s/]+$/.test(avatarUrl)) {
+			avatarMxc = avatarUrl;
+		} else if (proxied) {
+			avatarMxc = proxied;
+		} else if (/^https?:\/\//i.test(avatarUrl)) {
+			try {
+				const img = await fetch(avatarUrl, {
+					redirect: "follow",
+					signal: AbortSignal.timeout(15_000),
+				});
+				const type = (img.headers.get("content-type") || "").split(";")[0].trim();
+				if (!img.ok) {
+					avatarError = `头像下载失败（HTTP ${img.status}）`;
+				} else if (!/^image\/(png|jpe?g|gif|webp|avif|bmp)$/.test(type)) {
+					avatarError = "这个链接不是图片";
+					avatarStatus = 400;
+				} else {
+					const buf = await img.arrayBuffer();
+					if (buf.byteLength > 2 * 1024 * 1024) {
+						avatarError = "头像图片超过 2 MB";
+						avatarStatus = 413;
+					} else {
+						const up = await mx(c, `/_matrix/media/v3/upload?filename=avatar`, {
 							token,
-							method: "PUT",
-							body: { avatar_url: avatarMxc },
+							method: "POST",
+							raw: buf,
+							headers: { "Content-Type": type },
 						});
+						const upData = await up.json().catch(() => ({}));
+						if (up.ok && upData.content_uri) avatarMxc = upData.content_uri;
+						else avatarError = upData.error || "头像上传到 Matrix 失败";
 					}
 				}
+			} catch (_) {
+				avatarError = "头像下载超时或链接不可达";
 			}
-		} catch (_) {}
+		} else {
+			avatarError = "头像地址不对";
+			avatarStatus = 400;
+		}
+	}
+	if (avatarError) return fail(avatarStatus, avatarError);
+	if (avatarTouched) {
+		// 空串 = 恢复默认头像。Synapse 不认 null（'avatar_url' must be a string），
+		// 传空串它会自己把 avatar_url 置成 null，效果一样。
+		const avatarRes = await mx(c, `/_matrix/client/v3/profile/${enc(uid)}/avatar_url`, {
+			token,
+			method: "PUT",
+			body: { avatar_url: avatarMxc || "" },
+		});
+		if (!avatarRes.ok) {
+			const err = await avatarRes.json().catch(() => ({}));
+			return fail(502, err.error || "改头像失败");
+		}
 	}
 
-	const profile = { nick, signature, website, avatarUrl, status, emailNotify, push, pushMode, updatedAt: Date.now() };
+	const origin = requestOrigin(request);
+	const avatarHttp = avatarMxc ? `${origin}/api/media?u=${enc(avatarMxc)}` : "";
+	// 没动头像就别把 account_data 里的 avatarUrl 覆盖成空串，否则下次读资料头像就丢了。
+	let storedAvatarUrl = avatarUrl;
+	if (!avatarTouched) {
+		const prev = await mxJson(c, dataPath, { token });
+		storedAvatarUrl = clean(prev.ok ? prev.data?.avatarUrl : "", 600);
+	}
+	const profile = {
+		nick,
+		signature,
+		website,
+		avatarUrl: avatarTouched ? avatarHttp : storedAvatarUrl,
+		status,
+		emailNotify,
+		push,
+		pushMode,
+		updatedAt: Date.now(),
+	};
 	await mx(c, dataPath, { token, method: "PUT", body: profile });
 	memberCache.at = 0;
-	return json(200, {
-		ok: true,
-		user: {
-			id: uid,
-			nick,
-			status,
-			avatar: avatarMxc ? `${requestOrigin(request)}/api/media?u=${enc(avatarMxc)}` : "",
-		},
-		profile,
-	});
+	const user = { id: uid, nick, status };
+	// 没动头像就别回这个字段：前端拿空串会把本地旧头像一起抹掉。
+	if (avatarTouched) user.avatar = avatarHttp;
+	return json(200, { ok: true, user, profile, avatarUpdated: avatarTouched });
 }
 
 // ── 点歌台 v2：队列、歌单、轮播都存在 Matrix 房间状态事件里 ──────────

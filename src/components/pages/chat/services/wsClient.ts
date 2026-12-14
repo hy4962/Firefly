@@ -71,6 +71,12 @@ export type ServerPacket =
 	  }
 	| { type: "pong"; serverTime: number; id?: number }
 	| {
+			// 资料保存的真实结果：PUT /api/profile 回包之后才发，别再「发出去就提示成功」。
+			type: "auth:profile_result";
+			ok: boolean;
+			error?: string;
+	  }
+	| {
 			type: "auth:result";
 			user: ChatSessionUser | null;
 			mergedGuestHistory?: boolean;

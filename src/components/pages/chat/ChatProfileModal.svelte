@@ -85,6 +85,15 @@ let draftUrl = $state("");
 let draftAvatar = $state("");
 let draftNotifyEmail = $state(true);
 
+/** 上传接口给的是 mxc://，<img> 不认，必须换成桥接的媒体代理地址再渲染。 */
+function displayAvatarUrl(raw: string): string {
+	const value = (raw || "").trim();
+	if (!value) return "";
+	if (!value.startsWith("mxc://")) return value;
+	const base = String(chatServerUrl || "").replace(/\/+$/, "");
+	return base ? `${base}/api/media?u=${encodeURIComponent(value)}` : "";
+}
+
 let editingField = $state<EditableField | null>(null);
 let editingValue = $state("");
 let statusPickerOpen = $state(false);
@@ -242,7 +251,7 @@ function commitProfile(patch: Partial<ChatProfileDraft>) {
 	draftNotifyEmail = nextNotifyEmail;
 
 	if (typeof patch.avatar === "string")
-		draftAvatar = patch.avatar.trim().slice(0, 400);
+		draftAvatar = displayAvatarUrl(patch.avatar.trim().slice(0, 400));
 	onSave(patch);
 }
 
@@ -392,7 +401,7 @@ async function handleSelectNotificationMode(mode: ChatDesktopNotificationMode) {
               }}
             >
               <ChatAvatar
-                src={draftAvatar.trim()}
+                src={displayAvatarUrl(draftAvatar)}
                 name={draftNickname || currentUser.name}
                 alt="当前头像"
                 size="lg"
@@ -920,7 +929,7 @@ async function handleSelectNotificationMode(mode: ChatDesktopNotificationMode) {
 
     <ChatAvatarCropModal
       open={open && avatarModalOpen}
-      currentAvatar={draftAvatar.trim()}
+      currentAvatar={displayAvatarUrl(draftAvatar)}
       userName={draftNickname || currentUser.name}
       {chatServerUrl}
       {auth}
