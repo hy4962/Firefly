@@ -57,7 +57,7 @@ export const rawInterconnectSites: InterconnectSiteConfig[] = [
 		avatar: "https://daily.yybb.us/owo/snow/snow-03.webp",
 		desc: "雨滴会记录生命中的每一个瞬间",
 		badge: "Aiovtue",
-		aliases: ["aiovtue", "雪的茶室", "chat.yybb.us"],
+		aliases: ["aiovtue", "雪的茶室", "chat.yybb.us", "matrix.yybb.us", "yybb.us"],
 		color: "#e07a96",
 	},
 	{
@@ -96,6 +96,33 @@ export const rawInterconnectSites: InterconnectSiteConfig[] = [
 		badge: "昭鸢笺",
 		aliases: ["mibase.top"],
 		color: "#c9a45c",
+	},
+	// 2026-12-14 按冷汐茶室互联名录补齐
+	{
+		name: "清吾",
+		owner: "清吾",
+		siteUrl: "https://qingwu.ink",
+		chatUrl: "https://qingwu.ink/chat",
+		homeserver: "matrix.qingwu.ink",
+		avatar: "https://www.qingwu.ink/images/avatar.jpg",
+		desc: "写技术、记生活，一个温馨二次元的小屋。",
+		badge: "清吾长亭",
+		matrixUserId: "@qingwu:matrix.qingwu.ink",
+		aliases: ["清吾长亭", "hjphh11", "qingwu"],
+		color: "#c23a55",
+	},
+	{
+		name: "里世界",
+		owner: "里世界",
+		siteUrl: "https://leenet.xyz",
+		chatUrl: "https://leenet.xyz/chat",
+		homeserver: "matrix.leenet.xyz",
+		avatar: "https://leenet.xyz/avatar.png",
+		desc: "Welcome To The World Of Lee",
+		badge: "互联聊天室",
+		matrixUserId: "@lee:matrix.leenet.xyz",
+		aliases: ["Chzxxuanzheng"],
+		color: "#6b7ce0",
 	},
 ];
 
