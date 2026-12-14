@@ -263,6 +263,10 @@ class TeaBridgeSocket extends EventTarget {
 	private room: string;
 	private token = "";
 	private since = "";
+	// 首屏 /api/history 已经渲染到的最新时间点。首轮 sync 没有 since 时上游会回放
+	// 最近 50 条时间线（安静时段能倒回两三个小时），这些旧消息只能用来补
+	// 「历史缓存比实时流落后」的那一段，早于这个时间点的一律丢掉。
+	private historyFloor = 0;
 	private msgSeq = 0;
 	private closed = false;
 	private jukeSocket: WebSocket | null = null;
@@ -398,7 +402,7 @@ class TeaBridgeSocket extends EventTarget {
 			// 历史接口也空时，再退回一次快速 sync；正常不会走到这里。
 			if (rawMessages.length === 0) {
 				const syncData = await this.getJson(
-					`/api/sync?room=${encodeURIComponent(this.backendRoomId())}&timeout=1000`,
+					`/api/sync?room=${encodeURIComponent(this.backendRoomId())}&timeout=1000&bootstrap=1`,
 				).catch(() => null);
 				this.since = String(syncData?.next || "");
 				rawMessages = Array.isArray(syncData?.messages)
@@ -415,6 +419,8 @@ class TeaBridgeSocket extends EventTarget {
 				rawMessages.map((m: any) => mapMessage(m, ++this.msgSeq)),
 				syncEdits,
 			);
+			// 记下首屏已经渲染到的时间点：首轮 sync 的回放要用它做闸门。
+			this.historyFloor = Number(messages.at(-1)?.createdAt) || 0;
 			for (const message of messages) {
 				if (message.kind === "poll" && message.poll) {
 					this.pollVotes.set(message.msgUid, message.poll.votes || {});
@@ -463,6 +469,7 @@ class TeaBridgeSocket extends EventTarget {
 	private async poll() {
 		while (!this.closed) {
 			try {
+				const bootstrap = !this.since;
 				const query = new URLSearchParams({
 					room: this.backendRoomId(),
 					// 首轮只取游标，别让长轮询把首屏后的增量拖住；
@@ -474,6 +481,10 @@ class TeaBridgeSocket extends EventTarget {
 				if (data?.next) this.since = String(data.next);
 				for (const m of data?.messages || []) {
 					const message = mapMessage(m, ++this.msgSeq);
+					// 没带 since 的那一轮拿回来的是整段回放（极限能到两三个小时前），
+					// 当成「新消息」逐个塞进时间线就会在聊天中途凭空插进一堆旧消息。
+					// 只留比首屏历史更新的部分：既挡掉回放，又能补上历史缓存落后的那一段。
+					if (bootstrap && message.createdAt <= this.historyFloor) continue;
 					if (
 						message.kind === "poll" &&
 						this.pollVotes.has(message.msgUid)

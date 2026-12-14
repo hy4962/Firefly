@@ -2047,6 +2047,11 @@ function schedulePersist() {
 async function handleSync(c, url, base, token) {
 	const room = roomOf(c, url);
 	const since = url.searchParams.get("since") || "";
+	// 没有 since 的 sync 是「整段回放」：Matrix 会把房间最近 50 条时间线全部吐回来，
+	// 安静时段能倒回两三个小时。前端首屏已经有 /api/history 的内容，再把这些当增量
+	// 塞进去就会在聊天中途凭空插进一堆旧消息。所以没 since 时按游标请求处理，
+	// 只有首屏历史确实为空（前端显式带 bootstrap=1）才真的回消息。
+	const bootstrap = url.searchParams.get("bootstrap") === "1";
 	const filter = JSON.stringify({
 		room: {
 			rooms: [room.id],
@@ -2101,7 +2106,9 @@ async function handleSync(c, url, base, token) {
 	const cached = cacheRoomEvents(room.id, allTimeline);
 	const eventMap = new Map([...cached, ...allTimeline.map((ev) => [ev.event_id, ev])]);
 	const edits = allTimeline.map(messageEditOf).filter(Boolean);
-	const messages = allTimeline
+	const messages = !since && !bootstrap
+		? []
+		: allTimeline
 		.filter((ev) => !messageEditOf(ev))
 		.map((ev) => (ev.type === "m.room.message" || ev.type === "m.sticker" ? normalize(ev, members, c, base, eventMap) : null))
 		.filter(Boolean)
