@@ -76,6 +76,7 @@ test("existing bridge reads and invites, guests send as themselves", async (t) =
       );
       return json({
         chunk: [
+          { type: "m.sticker", event_id: "$removed", sender: account, content: {} },
           {
             type: "m.sticker",
             event_id: "$other",
@@ -120,7 +121,9 @@ test("existing bridge reads and invites, guests send as themselves", async (t) =
   const live = await import("./matrix.mjs?right");
   await live.init();
   const lobby = await live.room("lobby");
-  assert.equal((await live.timeline(lobby))[0].media, sticker.url);
+  const lines = await live.timeline(lobby);
+  assert.equal(lines.length, 1);
+  assert.equal(lines[0].media, sticker.url);
   await assert.rejects(live.send(lobby, account, "a", "test"), /INVALID_GUEST/);
   await assert.rejects(
     live.send(lobby, guest, "b", "test", "$missing"),

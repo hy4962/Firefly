@@ -395,6 +395,7 @@ function normalize(r, e) {
   if (
     !c ||
     e.unsigned?.redacted_because ||
+    (sticker && !c.body && !c.url && !c.file) ||
     (!sticker && (e.type !== "m.room.message" || !c.msgtype))
   )
     return;
