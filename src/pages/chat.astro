@@ -1,192 +1,129 @@
 ---
-import ChatApp from "@/components/pages/chat/ChatApp.svelte";
-import type { ChatMusicTrack } from "@/components/pages/chat/musicTypes";
-import { chatConfig, commentConfig, profileConfig, siteConfig } from "@/config";
-import MainGridLayout from "@/layouts/MainGridLayout.astro";
-
-import "@/styles/pages/chat.css";
-
-const title = "茶室";
-const description = "茶室 · 一起听歌、一起聊天";
-
-// 暂不注入站点默认曲库，待后续导入歌单后再配置默认电台列表。
-const musicTracks: ChatMusicTrack[] = [];
-const initialVolume = 0.8;
-const walineServerUrl = commentConfig.waline?.serverURL ?? "";
-const chatServerOrigin = (() => {
-	try {
-		return chatConfig.serverURL ? new URL(chatConfig.serverURL).origin : "";
-	} catch {
-		return "";
-	}
-})();
-const stickerPackUrls = ["/assets/stickers/qq", "/assets/stickers/bmoji", "/assets/stickers/miku"];
-const siteHue = siteConfig.themeColor.hue;
-// profileConfig.avatar 可能是 src 相对路径；聊天页在 /chat/ 下，必须补成站点绝对路径。
-const rawSiteAvatar = profileConfig.avatar || "/favicon/favicon-192.png";
-const siteAvatarUrl = /^(https?:)?\/\//.test(rawSiteAvatar)
-	? rawSiteAvatar
-	: `/${rawSiteAvatar.replace(/^\/+/, "")}`;
+import "../../kirino-after-school/style.css";
 ---
-
-<MainGridLayout title={title} description={description}>
-	{chatServerOrigin && <link slot="head" rel="dns-prefetch" href={chatServerOrigin} />}
-	{chatServerOrigin && <link slot="head" rel="preconnect" href={chatServerOrigin} crossorigin />}
-	<script
-		is:inline
-		slot="head"
-		data-swup-ignore-script
-		define:vars={{ chatWallpapers: chatConfig.wallpapers ?? null, siteHue, isChatDevEnv: import.meta.env.DEV }}
-	>
-		(function () {
-			var root = document.documentElement;
-			// 只做幂等保护；不能因为 Swup 已初始化就跳过，否则直开 /chat/ 会丢
-			// data-chat-page，页面会露出博客侧栏外壳。
-			if (root.getAttribute("data-chat-page") === "true") return;
-			root.setAttribute("data-chat-page", "true");
-			var isIPhone = /iPhone|iPod/.test(navigator.userAgent);
-			if (isIPhone) {
-				root.setAttribute("data-is-iphone", "true");
-			}
-			try {
-				var wpCfg =
-					chatWallpapers && typeof chatWallpapers === "object"
-						? chatWallpapers
-						: { defaultOpacity: 0.42, defaults: {}, items: [] };
-				var wpItems = Array.isArray(wpCfg.items) ? wpCfg.items : [];
-				var chatHue = Number.isFinite(siteHue) ? Math.round(siteHue) : 65;
-				var chatBg = "wallpaper";
-				var chatDensity = "comfortable";
-				var chatFontSize = "md";
-				var selectedMap = Object.assign(
-					{ left: "", center: "", right: "", input: "" },
-					wpCfg.defaults || {},
-				);
-				var devOverrides = null;
-				var raw = localStorage.getItem("fireflyChatAppearance");
-				if (raw) {
-					var prefs = JSON.parse(raw);
-					if (typeof prefs.chatHue === "number" && isFinite(prefs.chatHue)) {
-						chatHue = Math.min(360, Math.max(0, Math.round(prefs.chatHue)));
-					}
-					if (
-						prefs.chatBgStyle === "wallpaper" ||
-						prefs.chatBgStyle === "solid" ||
-						prefs.chatBgStyle === "dots" ||
-						prefs.chatBgStyle === "glow"
-					) {
-						chatBg = prefs.chatBgStyle;
-					} else if (prefs.chatWallpaperEnabled === false) {
-						chatBg = "solid";
-					}
-					if (prefs.chatDensity === "compact") chatDensity = "compact";
-					if (prefs.chatFontSize === "sm" || prefs.chatFontSize === "lg") {
-						chatFontSize = prefs.chatFontSize;
-					}
-					if (prefs.selectedWallpapers && typeof prefs.selectedWallpapers === "object") {
-						["left", "center", "right", "input"].forEach(function (slot) {
-							var candidate = prefs.selectedWallpapers[slot];
-							if (candidate === "") {
-								selectedMap[slot] = "";
-							} else if (
-								typeof candidate === "string" &&
-								wpItems.some(function (item) {
-									return item.id === candidate && item.slot === slot;
-								})
-							) {
-								selectedMap[slot] = candidate;
-							}
-						});
-					}
-					if (
-						isChatDevEnv &&
-						prefs.devItemTransforms &&
-						typeof prefs.devItemTransforms === "object"
-					) {
-						devOverrides = prefs.devItemTransforms;
-					}
-				}
-				root.removeAttribute("data-chat-scheme");
-				root.removeAttribute("data-chat-wallpaper");
-				root.style.removeProperty("--chat-bg-dim");
-				root.style.removeProperty("--chat-bg-blur");
-				root.style.removeProperty("--chat-bg-opacity");
-				root.setAttribute("data-chat-bg", chatBg);
-				root.setAttribute("data-chat-density", chatDensity);
-				root.setAttribute("data-chat-font-size", chatFontSize);
-				root.setAttribute("data-chat-custom-hue", "true");
-				["left", "center", "right", "input"].forEach(function (slot) {
-					var itemId = selectedMap[slot] || "";
-					var baseItem =
-						wpItems.find(function (item) {
-							return item.id === itemId && item.slot === slot;
-						}) || null;
-					var override =
-						isChatDevEnv && devOverrides ? devOverrides[itemId] || null : null;
-					var src = override || baseItem;
-					var mode =
-						src && (src.mode === "sticker" || src.fit === "contain")
-							? "sticker"
-							: "wallpaper";
-					var fit =
-						src && (src.fit === "contain" || src.fit === "cover")
-							? src.fit
-							: mode === "sticker"
-								? "contain"
-								: "cover";
-					var opacity =
-						src && typeof src.opacity === "number" && isFinite(src.opacity)
-							? Math.min(1, Math.max(0.05, src.opacity))
-							: 0.2;
-					var scale =
-						src && typeof src.scale === "number" && isFinite(src.scale)
-							? Math.min(3.5, Math.max(0.15, src.scale))
-							: 1;
-					var offsetX =
-						src && typeof src.offsetX === "number" && isFinite(src.offsetX)
-							? Math.min(200, Math.max(-200, Math.round(src.offsetX)))
-							: 0;
-					var offsetY =
-						src && typeof src.offsetY === "number" && isFinite(src.offsetY)
-							? Math.min(200, Math.max(-200, Math.round(src.offsetY)))
-							: 0;
-					var blurEnabled =
-						src && typeof src.blurEnabled === "boolean" ? src.blurEnabled : false;
-					var blur =
-						src && typeof src.blur === "number" && isFinite(src.blur)
-							? Math.min(30, Math.max(0, src.blur))
-							: 0;
-					root.setAttribute("data-chat-bg-" + slot + "-mode", mode);
-					root.setAttribute("data-chat-bg-" + slot + "-fit", fit);
-					root.style.setProperty("--chat-bg-" + slot + "-fit", fit);
-					root.style.setProperty("--chat-bg-" + slot + "-opacity", String(opacity));
-					root.style.setProperty("--chat-bg-" + slot + "-scale", String(scale));
-					root.style.setProperty("--chat-bg-" + slot + "-x", offsetX + "%");
-					root.style.setProperty("--chat-bg-" + slot + "-y", offsetY + "%");
-					root.style.setProperty(
-						"--chat-bg-" + slot + "-blur",
-						(blurEnabled ? blur : 0) + "px",
-					);
-				});
-				root.style.setProperty("--chat-hue", String(chatHue));
-				root.style.setProperty("--hue", String(chatHue));
-			} catch (_) {}
-		})();
-	</script>
-
-	<div id="chat-page" class="chat-page-container">
-		<ChatApp
-			client:only="svelte"
-			chatServerUrl={chatConfig.serverURL}
-			walineServerUrl={walineServerUrl}
-			playlistOutApiUrl={chatConfig.playlistOutApiURL || "https://playlistout-api.lengxiqwq.com"}
-			rooms={chatConfig.rooms}
-			enableImageUpload={chatConfig.enableImageUpload}
-			stickerPackUrls={stickerPackUrls}
-			musicTracks={musicTracks}
-			initialMusicVolume={initialVolume}
-			interconnectSites={chatConfig.interconnectSites ?? []}
-			siteAvatar={siteAvatarUrl}
-		/>
-	</div>
-</MainGridLayout>
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#fff7e6">
+  <title>放学后茶会！ · 折腾进行时</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cg fill='%23ff81ad' stroke='%23242031' stroke-width='2' transform='rotate(20 16 16)'%3E%3Crect x='3' y='7' width='26' height='7' rx='2'/%3E%3Crect x='3' y='18' width='26' height='7' rx='2'/%3E%3C/g%3E%3C/svg%3E">
+  <meta name="robots" content="noindex" />
+  <script>import "../../kirino-after-school/chat.js";</script>
+</head>
+<body>
+<svg class="defs" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <symbol id="shine" viewBox="0 0 56 66"><path d="M28 2Q31 29 54 33Q32 36 28 64Q24 38 2 33Q24 29 28 2Z" stroke="currentColor" stroke-width="3" stroke-linejoin="round"/></symbol>
+    <symbol id="star" viewBox="0 0 64 64"><path d="M31 4Q32 2 34 5L42 21L60 24Q63 25 60 28L47 40L50 58Q50 61 47 59L32 51L16 59Q13 61 14 57L17 40L4 27Q2 24 6 24L23 21Z" stroke="currentColor" stroke-width="3.5" stroke-linejoin="round"/></symbol>
+  </defs>
+</svg>
+<main>
+  <aside class="poster">
+    <div class="sun"></div>
+    <a href="/" class="home" aria-label="回到博客">← 博客</a>
+    <svg class="deco twinkle"><use href="#shine"/></svg>
+    <svg class="deco mini"><use href="#shine"/></svg>
+    <svg class="deco sparkle"><use href="#star"/></svg>
+    <div class="dots"></div>
+    <div class="brand">
+      <h1><span>放学后</span><b>茶会<i>!</i></b></h1>
+      <div class="romaji">AFTER SCHOOL CHAT</div>
+      <span class="pins" aria-hidden="true"></span>
+      <svg class="deco logo-star"><use href="#star"/></svg>
+    </div>
+    <button id="openPhone" aria-label="打开在线通讯录" aria-haspopup="dialog">
+      <span data-icon="mail"></span>通讯录
+    </button>
+    <div id="dock">
+      <section class="handset" id="handset" aria-label="桐乃的翻盖机">
+        <div class="lid">
+          <div class="earpiece" aria-hidden="true"><i></i></div>
+          <div class="lcd">
+            <div class="signal">
+              <svg viewBox="0 0 24 14" aria-hidden="true"><path fill="currentColor" d="M0 10h4v4H0zm6-3h4v7H6zm6-3h4v10h-4zm6-4h4v14h-4z"/></svg>
+              <strong>OREIMO</strong>
+              <time id="phoneClock"></time>
+              <i aria-hidden="true"></i>
+            </div>
+            <div class="display">
+              <div class="phone-bar">
+                <button id="previous" data-icon="prev" aria-label="上一条" title="上一条"></button>
+                <div id="phoneTitle" aria-live="polite"></div>
+                <button id="next" data-icon="next" aria-label="下一条" title="下一条"></button>
+              </div>
+              <div id="contacts"></div>
+              <button id="phoneAction"></button>
+            </div>
+          </div>
+          <div class="model" aria-hidden="true"><b></b>KIRINO<i>★</i>04<b></b></div>
+        </div>
+        <div class="joint" aria-hidden="true"><i></i></div>
+        <div class="base">
+          <div class="switches" role="group" aria-label="翻盖机功能">
+            <button id="local">本站</button>
+            <button id="remote">友站</button>
+            <button id="saved"><span data-icon="bookmark"></span>收藏</button>
+          </div>
+          <div class="quick" id="quick" role="group" aria-label="快捷短语，点按后可修改"></div>
+          <div class="mic" aria-hidden="true"></div>
+        </div>
+        <svg class="charm" viewBox="0 0 100 180" aria-hidden="true">
+          <g stroke="currentColor" stroke-width="3.5" fill="none">
+            <path d="M6 9 C42 -6 50 24 46 65 M6 9 Q60 15 46 65"/>
+            <circle cx="46" cy="64" r="8" fill="#fff"/>
+            <circle cx="46" cy="81" r="9" fill="#76dedb"/>
+            <circle cx="46" cy="97" r="7" fill="#fff4db"/>
+          </g>
+          <use href="#star" fill="#ffda4d" x="6" y="94" width="84" height="84" transform="rotate(11 48 136)"/>
+          <path d="M26 136l10-1 6-9" fill="none" stroke="white" stroke-width="4" stroke-linecap="round"/>
+        </svg>
+      </section>
+    </div>
+  </aside>
+  <section class="desk" aria-label="放学后聊天室">
+    <div class="topbar">
+      <nav aria-label="切换聊天室" id="rooms"></nav>
+      <div class="actions">
+        <button data-icon="search" id="search" title="搜索当前房间" aria-label="搜索当前房间"></button>
+        <button data-icon="volume" id="sound" title="提示音" aria-label="提示音"></button>
+        <button data-icon="settings" id="settings" title="个人设置" aria-label="个人设置"></button>
+      </div>
+    </div>
+    <div class="paper">
+      <header>
+        <button id="notice" title="查看公告"><span data-icon="megaphone"></span><span id="topic">正在接入互联茶室…</span></button>
+        <button id="members" title="查看在线成员"><span id="faces"></span><i></i><span id="count">连接中</span></button>
+      </header>
+      <div id="history" aria-live="off" tabindex="0" aria-label="聊天记录" role="log"></div>
+      <button id="latest" hidden>回到底部 ↓</button>
+      <footer>
+        <div id="picker" hidden></div>
+        <div id="preview" hidden></div>
+        <div id="suggestions" hidden></div>
+        <div id="quote" hidden></div>
+        <form id="composer">
+          <button type="button" data-icon="smile" title="表情与贴纸" aria-label="表情与贴纸" id="stickers" aria-expanded="false"></button>
+          <button type="button" data-icon="image" title="添加图片" aria-label="添加图片" id="upload"></button>
+          <input hidden type="file" accept="image/png,image/jpeg,image/webp,image/gif" id="file">
+          <button type="button" id="at" aria-label="提及成员" title="提及成员">@</button>
+          <textarea id="message" rows="1" placeholder="说点什么吧…" maxlength="800" aria-label="消息"></textarea>
+          <button id="send" title="发送 (Enter)" aria-label="发送"><span>发送</span><span data-icon="send"></span></button>
+        </form>
+        <div class="status"><button id="identity"></button><span id="sync" role="status"></span></div>
+      </footer>
+    </div>
+  </section>
+</main>
+<dialog id="phoneSheet" aria-label="桐乃的翻盖机">
+  <button id="foldPhone" aria-label="收起翻盖机" data-icon="close"></button>
+  <div id="mobileDock"></div>
+</dialog>
+<dialog id="dialog" aria-labelledby="heading">
+  <div class="dialog-title"><h2 id="heading"></h2><button data-icon="close" id="close" aria-label="关闭"></button></div>
+  <div id="content"></div>
+</dialog>
+<div id="toast" role="status" hidden></div>
+</body>
+</html>

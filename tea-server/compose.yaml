@@ -1,0 +1,24 @@
+# Existing fnOS deployment. Keep Synapse registration and the bridge token outside Git.
+# From the checkout: node --test tea-server/*.test.mjs
+# Place this file in /vol1/1000/Docker/ChibaTea. Copy server.mjs, matrix.mjs,
+# content.mjs, pack.mjs and the WebPs listed in pack.mjs from public/images/home-stickers
+# into ./app. Keep ./state/private/bridge-token and ./state/sessions across releases.
+# Synapse already has chiba-as.yaml registered; install.mjs is for initial setup only.
+# Restart chiba-tea after changing the bind mount. /health verifies bridge identity,
+# room membership and sticker round trips. /events?room=lobby checks the federation.
+services:
+  tea:
+    container_name: chiba-tea
+    image: node:22-alpine
+    restart: always
+    command: [node, /app/server.mjs]
+    environment:
+      LOBBY_ID: "!CKQYQ95MT69FlskJmkcEbSmkd72I6CTgnf_nITckm4I"
+      HOMESERVER: ${HOMESERVER:-http://172.17.0.1:8008}
+      PAUSE_LOBBY: ${PAUSE_LOBBY:-0}
+    ports:
+      - "8787:8787"
+    volumes:
+      - ./app:/app:ro
+      - ./state:/state
+      - ../Synapse/synapse-data/chiba-as.yaml:/run/chiba-as.yaml:ro

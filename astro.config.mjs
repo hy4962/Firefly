@@ -117,6 +117,8 @@ export default defineConfig({
 
 	integrations: [
 		swup({
+			// The chat has a standalone document and its own connection lifecycle.
+			ignore: ["/chat/", 'a[href="/chat/"]'],
 			theme: false,
 			animationClass: "transition-swup-", // see https://swup.js.org/options/#animationselector
 			// the default value `transition-` cause transition delay

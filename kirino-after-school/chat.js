@@ -1,0 +1,1257 @@
+import { pack, markup } from "../tea-server/pack.mjs";
+("use strict");
+const $ = (id) => document.getElementById(id);
+const icons = {
+  mail: '<rect x="2" y="4" width="20" height="16" rx="3"/><path d="m3 6 9 7 9-7"/>',
+  pen: '<path d="m4 16-1 5 5-1L21 7q1-1 0-2l-2-2q-1-1-2 0zM14 6l4 4"/>',
+  bookmark:
+    '<path d="m12 2 3.1 6.4 7 1-5.1 5 1.2 7L12 18l-6.2 3.4 1.2-7-5.1-5 7-1Z"/>',
+  prev: '<path d="m15 5-7 7 7 7"/>',
+  next: '<path d="m9 5 7 7-7 7"/>',
+  chat: '<path d="M21 11.5a8 8 0 0 1-8 8H9L4 22l.9-5.1A8.5 8.5 0 0 1 3 11.5 8.5 8.5 0 0 1 11.5 3h1A8.5 8.5 0 0 1 21 11.5Z"/><path d="M8 11.5h.1m3.9 0h.1m3.9 0h.1"/>',
+  heart:
+    '<path d="M20.5 5.5a5.3 5.3 0 0 0-7.5 0l-1 1-1-1a5.3 5.3 0 1 0-7.5 7.6L12 21l8.5-7.9a5.3 5.3 0 0 0 0-7.6Z"/>',
+  game: '<path d="M8 6h8c3 0 4 2 4.6 5l1.2 6c.5 2.7-2.4 4-4.2 2l-2.7-3H9l-2.7 3c-1.8 2-4.7.7-4.2-2l1.2-6C4 8 5 6 8 6Z"/><path d="M6 11h4m-2-2v4m7-1h.1m2.8-2h.1"/>',
+  volume:
+    '<path d="M11 3 5 8H2v8h3l6 5zM15 8a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14"/>',
+  mute: '<path d="M11 3 5 8H2v8h3l6 5zM16 9l6 6m0-6-6 6"/>',
+  settings:
+    '<path d="m9.7 2-.6 2.3-2 .9-2.3-.8L2.5 8.5l1.7 1.7v3.5l-1.7 1.8 2.3 4 2.3-.8 2 .9.6 2.4h4.6l.6-2.4 2-.9 2.3.8 2.3-4-1.7-1.8v-3.5l1.7-1.7-2.3-4.1-2.3.8-2-.9-.6-2.3Z"/><circle cx="12" cy="12" r="3.5"/>',
+  search: '<circle cx="10.5" cy="10.5" r="7.5"/><path d="m16 16 5 5"/>',
+  smile:
+    '<circle cx="12" cy="12" r="9.5"/><path d="M8.6 10v.5m6.8-.5v.5M8 14q4 5 8 0"/>',
+  image:
+    '<rect x="3" y="3" width="18" height="18" rx="4"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m4 18 5-5 2.5 2.5L17 10l4 4"/>',
+  send: '<path d="M21.5 2.5 2 10l8 4 4 8zM10 14 21 3"/>',
+  megaphone:
+    '<path d="m3 9 9-2 7-4v16l-7-4-9-2zM12 7v8M5 14l2 7h4l-2-6m13-6v4"/>',
+  close: '<path d="m6 6 12 12M18 6 6 18"/>',
+};
+function icon(name) {
+  return (
+    '<svg class="icon" aria-hidden="true" viewBox="0 0 24 24">' +
+    icons[name] +
+    "</svg>"
+  );
+}
+document
+  .querySelectorAll("[data-icon]")
+  .forEach((el) => (el.innerHTML = icon(el.dataset.icon)));
+function el(tag, cls = "", text = "") {
+  const node = document.createElement(tag);
+  node.className = cls;
+  node.textContent = text;
+  return node;
+}
+function button(label, cls, action) {
+  const btn = el("button", cls, label);
+  btn.type = "button";
+  btn.onclick = action;
+  return btn;
+}
+const faces = [
+  "桐乃",
+  "黑猫",
+  "纱织",
+  "京介",
+  "好耶",
+  "猫猫拳",
+  "生气",
+  "大哭",
+  "喜欢",
+];
+function portrait(index, avatar = false) {
+  const face = el("span", "sprite" + (avatar ? " avatar" : ""));
+  const pos = avatar ? ["2.8%", "50%", "97.2%"] : ["0%", "50%", "100%"];
+  face.style.setProperty("--x", pos[index % 3]);
+  face.style.setProperty("--y", pos[Math.floor(index / 3)]);
+  face.setAttribute("role", "img");
+  face.setAttribute("aria-label", faces[index]);
+  return face;
+}
+
+const key = "kirino.tea.preferences.v2";
+const historyBox = $("history"),
+  input = $("message"),
+  dialog = $("dialog"),
+  content = $("content"),
+  sheet = $("phoneSheet");
+let audioCtx, toastTimer;
+const state = { saved: [], sound: false };
+try {
+  const stored = JSON.parse(localStorage.getItem(key));
+  if (Array.isArray(stored?.saved)) state.saved = stored.saved;
+  state.sound = !!stored?.sound;
+} catch {}
+function toast(text) {
+  clearTimeout(toastTimer);
+  $("toast").textContent = text;
+  $("toast").hidden = false;
+  toastTimer = setTimeout(() => ($("toast").hidden = true), 2800);
+}
+function save() {
+  try {
+    localStorage.setItem(key, JSON.stringify(state));
+  } catch {
+    toast("浏览器存储不可用或已满，新内容仅在本页保留");
+  }
+}
+function play() {
+  if (!state.sound || !window.AudioContext) return;
+  try {
+    audioCtx ??= new AudioContext();
+    audioCtx.resume();
+    const osc = audioCtx.createOscillator(),
+      gain = audioCtx.createGain(),
+      t = audioCtx.currentTime;
+    osc.frequency.setValueAtTime(660, t);
+    osc.frequency.setValueAtTime(988, t + 0.06);
+    gain.gain.setValueAtTime(0.055, t);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.2);
+    osc.connect(gain).connect(audioCtx.destination);
+    osc.start(t);
+    osc.stop(t + 0.21);
+  } catch {}
+}
+function updateSound() {
+  $("sound").innerHTML = icon(state.sound ? "volume" : "mute");
+  $("sound").setAttribute("aria-pressed", String(state.sound));
+  $("sound").title = state.sound ? "关闭提示音" : "开启提示音";
+}
+$("sound").onclick = () => {
+  state.sound = !state.sound;
+  updateSound();
+  save();
+  play();
+  toast(state.sound ? "提示音已开启" : "已静音");
+};
+function day(time) {
+  const d = new Date(time);
+  return d.toDateString() === new Date().toDateString()
+    ? "今天"
+    : d.getMonth() + 1 + " 月 " + d.getDate() + " 日";
+}
+function clock(time) {
+  const d = new Date(time);
+  return [d.getHours(), d.getMinutes()]
+    .map((n) => String(n).padStart(2, "0"))
+    .join(":");
+}
+function openDialog(title, ...nodes) {
+  picker(false);
+  $("heading").textContent = title;
+  content.replaceChildren(...nodes);
+  if (sheet.open) sheet.close();
+  if (!dialog.open) dialog.showModal();
+}
+$("close").onclick = () => dialog.close();
+dialog.onclick = (e) => {
+  if (e.target === dialog) {
+    const box = dialog.getBoundingClientRect();
+    if (
+      e.clientX < box.left ||
+      e.clientX > box.right ||
+      e.clientY < box.top ||
+      e.clientY > box.bottom
+    )
+      dialog.close();
+  }
+};
+function atEnd() {
+  return (
+    historyBox.scrollHeight - historyBox.scrollTop - historyBox.clientHeight <
+    65
+  );
+}
+function bottom() {
+  historyBox.scrollTop = historyBox.scrollHeight;
+  $("latest").hidden = true;
+}
+const api = "https://tea.0dm.cn";
+const preview =
+  import.meta.env.DEV && ["localhost", "127.0.0.1"].includes(location.hostname);
+const rooms = { lobby: "互联茶室", local: "本站闲聊" };
+const emptyDraft = () => ({
+  text: "",
+  mentions: new Map(),
+  quote: null,
+  photo: null,
+  sticker: null,
+});
+const drafts = { lobby: emptyDraft(), local: emptyDraft() };
+let room = "lobby",
+  me,
+  people = [],
+  pins = [],
+  events = [],
+  topic = "",
+  canPin = false;
+let ready = false,
+  busy = false,
+  revision = "",
+  timer,
+  controller,
+  unread = 0,
+  lastBeat = 0;
+const draft = () => drafts[room];
+const messages = () => [
+  ...events,
+  ...pins.filter((p) => !events.some((e) => e.id === p.id)),
+];
+const lookup = (id) => messages().find((m) => m.id === id);
+const member = (id) => people.find((p) => p.sender === id);
+const nick = (m) => m.name?.split(" · ")[0] || m.sender.slice(1).split(":")[0];
+const domain = (m) =>
+  m.sender.slice(m.sender.indexOf(":") + 1).replace(/^matrix\./, "");
+const site = (m) => m.name?.split(" · ")[1] || domain(m);
+const summary = (m) =>
+  m
+    ? (m.sticker ? "[贴纸] " : m.media ? "[图片] " : "") + m.body.slice(0, 110)
+    : "原消息不在最近记录中";
+const online = () => people.filter((p) => p.online);
+const fingerprint = (s) =>
+  [...s].reduce((v, c) => (31 * v + c.charCodeAt(0)) >>> 0, 0);
+const media = (uri) => api + "/media?uri=" + encodeURIComponent(uri);
+const errors = {
+  SIGN_IN: "访客身份已过期，请重新取昵称。",
+  INVALID_NAME: "请输入 1–16 个中英文、数字、短横线或下划线，请避开站务称呼。",
+  M_FORBIDDEN: "当前身份没有这项房间权限。",
+  INVALID_BODY: "消息太长或表情太多，请分开发送。",
+  BAD_MENTION: "请重新选择房间成员，单条最多提及 8 人。",
+  BAD_IMAGE: "请选择 6 MB 以内的 PNG、JPEG、GIF 或 WebP 图片。",
+  OLD_REPLY: "原消息已不在最近记录中，请取消引用。",
+  PAUSED: "互联发言已暂停。",
+  INVITE_REQUIRED: "大厅邀请待确认。",
+};
+async function request(path, body, signal) {
+  if (preview && body) throw Error("本地预览只读，请在博客正式域名下发言。");
+  const photo = body instanceof File;
+  const timeout = AbortSignal.timeout(32000);
+  const res = await fetch(api + path, {
+    method: body ? "POST" : "GET",
+    credentials: preview ? "omit" : "include",
+    cache: "no-store",
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+    headers: body && !photo ? { "Content-Type": "application/json" } : {},
+    body: photo ? body : JSON.stringify(body),
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    if (data.error === "SIGN_IN") me = null;
+    throw Error(
+      data.error === "M_LIMIT_EXCEEDED"
+        ? `请等 ${data.wait || 5} 秒再试。`
+        : errors[data.error] || "茶室暂时失联，请稍后重试。",
+    );
+  }
+  return data;
+}
+function avatar(m) {
+  const fallback = portrait(fingerprint(m.actor || m.sender) % 9, true);
+  if (!m.avatar) return fallback;
+  const img = el("img", "avatar");
+  img.alt = "";
+  img.loading = "lazy";
+  img.src = media(m.avatar);
+  img.onerror = () => img.replaceWith(fallback);
+  return img;
+}
+function copyButton(label, value) {
+  const btn = button(label, "pill", async () => {
+    try {
+      await navigator.clipboard.writeText(value);
+      btn.textContent = "已复制 ✓";
+    } catch {
+      btn.textContent = "请手动复制";
+    }
+  });
+  return btn;
+}
+function jump(m) {
+  if (sheet.open) sheet.close();
+  dialog.close();
+  const target = $("msg" + m.id);
+  if (!target) {
+    details(m);
+    return;
+  }
+  target.scrollIntoView({ block: "center" });
+  target.classList.add("flash");
+  setTimeout(() => target.classList.remove("flash"), 900);
+}
+function image(uri, description, cls) {
+  const img = el("img", cls);
+  img.alt = description;
+  img.loading = "lazy";
+  img.src = media(uri);
+  const view = button("", "picture", () => {
+    const large = el("img", "view");
+    large.src = img.src;
+    large.alt = description;
+    openDialog(description.slice(0, 28) || "查看图片", large);
+  });
+  view.append(img);
+  view.title = description;
+  img.onerror = () => {
+    view.textContent = description.slice(0, 36) + " · 重新加载";
+    view.onclick = () => {
+      img.src = media(uri);
+      view.replaceChildren(img);
+      view.onclick = () => openDialog("查看图片", img.cloneNode());
+    };
+  };
+  return view;
+}
+function appendText(node, text) {
+  for (const part of text.split(/(https?:\/\/[^\s<>"「」]+)/g)) {
+    if (/^https?:\/\//.test(part)) {
+      const link = el("a", "", part);
+      link.href = part;
+      link.target = "_blank";
+      link.rel = "noreferrer noopener ugc";
+      node.append(link);
+    } else node.append(part);
+  }
+}
+function bodyOf(m) {
+  const node = el("div", m.media && m.sticker ? "sent-sticker" : "bubble");
+  if (m.media) {
+    const picture = image(
+      m.media,
+      m.body || "图片",
+      m.sticker ? "decal" : "photo",
+    );
+    if (m.width > 0 && m.height > 0)
+      picture.firstChild.style.aspectRatio = `${m.width}/${m.height}`;
+    node.append(picture);
+    if (
+      !m.sticker &&
+      m.body &&
+      !/^(图片|image|.*\.(png|jpe?g|gif|webp))$/i.test(m.body)
+    )
+      node.append(el("span", "caption", m.body));
+  } else
+    for (const part of m.parts || [{ text: m.body }]) {
+      if (part.image)
+        node.append(
+          image(part.image, part.text, part.small ? "emote" : "photo"),
+        );
+      else if (part.mention) {
+        const user = member(part.mention) || {
+          sender: part.mention,
+          name: part.text.replace(/^@/, ""),
+        };
+        node.append(button("@" + nick(user), "mention", () => profile(user)));
+      } else appendText(node, part.text);
+    }
+  return node;
+}
+function toggleSaved(m) {
+  if (state.saved.includes(m.id))
+    state.saved = state.saved.filter((id) => id !== m.id);
+  else state.saved = [m.id, ...state.saved].slice(0, 100);
+  save();
+  $("keep" + m.id)?.setAttribute(
+    "aria-pressed",
+    String(state.saved.includes(m.id)),
+  );
+  showPhone();
+}
+function entry(m) {
+  const mine = m.sender === me?.user;
+  const article = el(
+    "article",
+    "entry a" +
+      (fingerprint(m.sender) % 4) +
+      (mine ? " me" : "") +
+      (m.mentions?.includes(me?.user) ? " tagged" : ""),
+  );
+  article.id = "msg" + m.id;
+  const avatarBtn = button("", "portrait", () => profile(m));
+  avatarBtn.setAttribute("aria-label", nick(m) + " 的名片");
+  avatarBtn.append(avatar(m));
+  const stack = el("div", "stack"),
+    meta = el("div", "meta");
+  const label = button(nick(m), "nick", () => profile(m));
+  label.title = m.sender;
+  const time = el("time", "", clock(m.time) + (m.edited ? " · 已编辑" : ""));
+  time.dateTime = new Date(m.time).toISOString();
+  const badge = el("span", "badge", site(m));
+  badge.title = domain(m);
+  const star = button("", "keep", () => toggleSaved(m));
+  star.innerHTML = icon("bookmark");
+  star.id = "keep" + m.id;
+  star.setAttribute("aria-label", "收藏");
+  star.setAttribute("aria-pressed", String(state.saved.includes(m.id)));
+  const more = button("•••", "more", () => details(m));
+  more.setAttribute("aria-label", "消息操作");
+  meta.append(label, badge, time, star, more);
+  stack.append(meta);
+  if (m.reply) {
+    const target = lookup(m.reply);
+    stack.append(
+      button(
+        "↪ " + (target ? nick(target) + " · " : "") + summary(target),
+        "excerpt",
+        () => (target ? jump(target) : toast("原消息已不在最近记录里。")),
+      ),
+    );
+  }
+  stack.append(bodyOf(m));
+  article.append(avatarBtn, stack);
+  return article;
+}
+function render(follow) {
+  const first = [...historyBox.children].find(
+    (n) =>
+      n.id &&
+      n.getBoundingClientRect().bottom > historyBox.getBoundingClientRect().top,
+  );
+  const y = first?.getBoundingClientRect().top;
+  let prev;
+  const nodes = [];
+  for (const m of events) {
+    if (!prev || day(prev.time) !== day(m.time))
+      nodes.push(el("div", "date", day(m.time)));
+    prev = m;
+    const stamp = JSON.stringify([m, me?.user, lookup(m.reply)?.body]);
+    let row = $("msg" + m.id);
+    if (row?.stamp !== stamp) {
+      row = entry(m);
+      row.stamp = stamp;
+    }
+    nodes.push(row);
+  }
+  if (!nodes.length) nodes.push(el("p", "quiet", "还没人发言，来打个招呼吧！"));
+  historyBox.replaceChildren(...nodes);
+  if (follow) bottom();
+  else if (first && $(first.id))
+    historyBox.scrollTop += $(first.id).getBoundingClientRect().top - y;
+}
+historyBox.onscroll = () => {
+  if (atEnd()) unread = 0;
+  $("latest").hidden = atEnd();
+  $("latest").textContent = unread ? `${unread} 条新消息 ↓` : "回到底部 ↓";
+};
+$("latest").onclick = bottom;
+historyBox.addEventListener(
+  "load",
+  () => {
+    if ($("latest").hidden) bottom();
+  },
+  true,
+);
+function hit(m) {
+  const btn = button("", "hit", () => jump(m));
+  btn.append(
+    el("b", "", nick(m) + " · " + clock(m.time)),
+    el("div", "", summary(m)),
+  );
+  return btn;
+}
+function profile(m) {
+  const current = member(m.sender),
+    p = m.actor ? m : current || m;
+  const head = el("div", "row card");
+  head.append(
+    avatar(p),
+    el("strong", "", nick(p)),
+    el(
+      "small",
+      "",
+      p.actor ? "转发身份" : current?.online ? "● 在线" : "未显示在线",
+    ),
+  );
+  const recent = events
+    .filter((e) => e.sender === m.sender && m.actor === e.actor)
+    .reverse();
+  const results = el("div");
+  results.id = "results";
+  results.append(...recent.map(hit));
+  const options = el("div", "row");
+  options.append(copyButton("复制 ID", p.sender));
+  if (current && !m.actor && p.sender !== "@archive:matrix.0dm.cn")
+    options.prepend(button("@ 提及", "primary", () => mention(p)));
+  openDialog(
+    "茶友名片",
+    head,
+    el("div", "address", site(p) + "\n" + p.sender),
+    options,
+    el("b", "", `最近发言 · ${recent.length}`),
+    results,
+  );
+}
+function memberRow(p, action) {
+  const row = button("", "contact", action);
+  row.append(avatar(p), el("b", "", nick(p)), el("small", "", domain(p)));
+  row.title = p.sender;
+  if (p.online) row.classList.add("online");
+  return row;
+}
+function search(membersOnly = false, onlineOnly = false) {
+  const field = el("input");
+  field.type = "search";
+  field.placeholder = membersOnly
+    ? "搜索昵称、站点或 Matrix ID"
+    : "搜索发言、昵称或站点";
+  field.setAttribute("aria-label", field.placeholder);
+  const results = el("div");
+  results.id = "results";
+  const options = el("div", "row");
+  const refresh = () => {
+    const term = field.value.trim().toLowerCase();
+    const list = (
+      membersOnly
+        ? onlineOnly
+          ? online()
+          : [...people].sort((a, b) => Number(b.online) - Number(a.online))
+        : [...events].reverse()
+    ).filter((m) =>
+      [m.name, m.sender, m.body].join(" ").toLowerCase().includes(term),
+    );
+    results.replaceChildren(
+      ...list.map((m) =>
+        membersOnly ? memberRow(m, () => profile(m)) : hit(m),
+      ),
+    );
+    if (!list.length) results.append(el("p", "quiet", "没有找到匹配项"));
+  };
+  if (membersOnly) {
+    for (const only of [true, false]) {
+      const toggle = button(
+        only ? `在线 ${online().length}` : `全部 ${people.length}`,
+        "pill",
+        () => {
+          onlineOnly = only;
+          for (const b of options.children)
+            b.setAttribute("aria-pressed", String(b === toggle));
+          refresh();
+        },
+      );
+      toggle.setAttribute("aria-pressed", String(only === onlineOnly));
+      options.append(toggle);
+    }
+  } else
+    options.append(el("small", "", `当前房间的最近 ${events.length} 条发言`));
+  field.oninput = refresh;
+  refresh();
+  openDialog(membersOnly ? "茶友通讯录" : "查找消息", field, options, results);
+  field.focus();
+}
+$("search").onclick = () => search();
+$("members").onclick = () => search(true, true);
+$("notice").onclick = () => {
+  const list = el("div");
+  list.id = "results";
+  list.append(...pins.map(hit));
+  openDialog(
+    "茶会公告板",
+    el("p", "", topic || "欢迎来到放学后茶会！"),
+    el("b", "", `房间置顶 · ${pins.length}`),
+    list,
+    el(
+      "small",
+      "",
+      canPin
+        ? "在消息操作中管理置顶。"
+        : "由房间管理员置顶。点消息旁的星星，可以收进自己的翻盖机。",
+    ),
+  );
+};
+function details(m) {
+  const actions = el("div", "options");
+  const reply = button("回复", "primary", () => {
+    draft().quote = m;
+    dialog.close();
+    composeBar();
+    input.focus();
+  });
+  const saveBtn = button(
+    state.saved.includes(m.id) ? "取消收藏" : "☆ 收藏",
+    "pill",
+    () => {
+      toggleSaved(m);
+      dialog.close();
+    },
+  );
+  actions.append(
+    reply,
+    saveBtn,
+    copyButton("复制文字", m.body),
+    button("消息源码", "pill", async () => {
+      const key = room;
+      try {
+        const source = await request(
+          `/source?room=${room}&event=${encodeURIComponent(m.id)}`,
+        );
+        if (key === room && dialog.open)
+          openDialog(
+            "Matrix 事件",
+            el("pre", "source", JSON.stringify(source, null, 2)),
+            copyButton("复制 JSON", JSON.stringify(source)),
+          );
+      } catch {
+        openDialog("消息源码", el("p", "", "事件已不在最近记录中。"));
+      }
+    }),
+  );
+  if (canPin)
+    actions.append(
+      button(
+        pins.some((e) => e.id === m.id) ? "取消置顶" : "房间置顶",
+        "pill",
+        () =>
+          mutate("pin", {
+            event: m.id,
+            enabled: !pins.some((e) => e.id === m.id),
+          }),
+      ),
+    );
+  if (me?.user === m.sender)
+    actions.append(
+      button("撤回", "pill danger", () =>
+        openDialog(
+          "确认撤回？",
+          el("p", "", summary(m)),
+          button("确认撤回", "primary", () =>
+            mutate("redact", { event: m.id }),
+          ),
+        ),
+      ),
+    );
+  openDialog(
+    "消息详情",
+    memberRow(m, () => profile(m)),
+    bodyOf(m),
+    actions,
+  );
+}
+let tab = "remote",
+  page = 0;
+const tabs = ["local", "remote", "saved"];
+function showPhone() {
+  const local = online().filter((p) => p.local),
+    remote = online().filter((p) => !p.local);
+  const saved = state.saved.map(lookup).filter(Boolean);
+  const rows = { local, remote, saved }[tab];
+  const pages = Math.max(1, Math.ceil(rows.length / 4));
+  page = Math.min(page, pages - 1);
+  $("phoneTitle").textContent =
+    { local: "本站在线", remote: "友站在线", saved: "本房收藏" }[tab] +
+    ` · ${rows.length}`;
+  for (const t of tabs) $(t).setAttribute("aria-pressed", String(t === tab));
+  $("previous").disabled = $("next").disabled = pages === 1;
+  for (const [key, d] of [
+    ["previous", -1],
+    ["next", 1],
+  ])
+    $(key).onclick = () => {
+      page = (page + d + pages) % pages;
+      showPhone();
+    };
+  $("contacts").replaceChildren(
+    ...rows
+      .slice(page * 4, page * 4 + 4)
+      .map((m) =>
+        tab === "saved"
+          ? button(nick(m) + " · " + summary(m), "mini-hit", () => jump(m))
+          : memberRow(m, () => profile(m)),
+      ),
+  );
+  if (!rows.length) {
+    const empty = el("div", "rest");
+    empty.append(
+      portrait(tab === "saved" ? 8 : 5),
+      el(
+        "small",
+        "",
+        tab === "saved"
+          ? "点星星，收藏最近的发言"
+          : ready
+            ? "暂时没有人显示在线"
+            : "正在接收信号…",
+      ),
+    );
+    $("contacts").append(empty);
+  }
+  $("phoneAction").textContent =
+    tab === "saved" ? "打开收藏夹" : `全部茶友 · ${people.length}`;
+  $("phoneAction").onclick = () =>
+    tab === "saved"
+      ? openDialog(
+          "本房收藏",
+          el(
+            "small",
+            "",
+            "只在此设备保留消息编号，显示最近记录中仍可用的收藏。",
+          ),
+          ...saved.map(hit),
+        )
+      : search(true);
+}
+for (const t of tabs)
+  $(t).onclick = () => {
+    tab = t;
+    page = 0;
+    showPhone();
+  };
+$("openPhone").onclick = () => {
+  $("mobileDock").append($("handset"));
+  sheet.showModal();
+};
+$("foldPhone").onclick = () => sheet.close();
+sheet.onclose = () => $("dock").append($("handset"));
+function updateClock() {
+  $("phoneClock").textContent = clock(Date.now());
+}
+updateClock();
+setInterval(updateClock, 15000);
+const quick = [
+  "好耶！",
+  "收到～",
+  "+1",
+  "等我下",
+  "哈哈哈",
+  "诶？",
+  "晚安",
+  "谢谢啦",
+  "(˶•̀ᴗ•́˶)",
+];
+quick.forEach((phrase, i) => {
+  const keycap = button(phrase, "", () => {
+    if (sheet.open) sheet.close();
+    insert(phrase);
+  });
+  keycap.prepend(el("b", "", String(i + 1)));
+  $("quick").append(keycap);
+});
+function resize() {
+  input.style.height = "auto";
+  input.style.height = Math.min(105, input.scrollHeight) + "px";
+}
+function insert(text, start = input.selectionStart, end = input.selectionEnd) {
+  if (busy) return;
+  if (input.value.length + text.length - (end - start) > 800) {
+    toast("草稿太长了。");
+    return;
+  }
+  input.setRangeText(text, start, end, "end");
+  draft().text = input.value;
+  picker(false);
+  input.focus();
+  resize();
+}
+let matches = [],
+  selected = 0;
+function mention(p) {
+  if (!p) return;
+  dialog.close();
+  if (sheet.open) sheet.close();
+  const prefix =
+    input.value.slice(0, input.selectionStart).match(/@[^\s@]*$/u)?.[0] || "";
+  let label = "@" + nick(p);
+  if (people.some((m) => m.sender !== p.sender && nick(p) === nick(m)))
+    label = p.sender;
+  draft().mentions.set(label, p.sender);
+  insert(label + " ", input.selectionStart - prefix.length);
+  $("suggestions").hidden = true;
+}
+function suggestions() {
+  const typed = input.value
+    .slice(0, input.selectionStart)
+    .match(/(?:^|\s)@([^\s@]*)$/u);
+  const popup = $("suggestions");
+  popup.hidden = true;
+  selected = 0;
+  if (!typed) return;
+  matches = [...people]
+    .filter(
+      (p) =>
+        p.sender !== me?.user &&
+        [p.sender, p.name]
+          .join(" ")
+          .toLowerCase()
+          .includes(typed[1].toLowerCase()),
+    )
+    .sort((a, b) => Number(b.online) - Number(a.online))
+    .slice(0, 8);
+  if (!matches.length) return;
+  popup.replaceChildren(...matches.map((m) => memberRow(m, () => mention(m))));
+  popup.firstChild.classList.add("highlight");
+  popup.hidden = false;
+}
+$("at").onclick = () => {
+  insert(
+    input.selectionStart && !/\s/.test(input.value[input.selectionStart - 1])
+      ? " @"
+      : "@",
+  );
+  suggestions();
+};
+input.oninput = () => {
+  draft().text = input.value;
+  resize();
+  suggestions();
+};
+input.onkeydown = (e) => {
+  if (e.isComposing || e.keyCode === 229) return;
+  const popup = $("suggestions");
+  if (!popup.hidden) {
+    if (e.key === "Escape") {
+      popup.hidden = true;
+      return;
+    }
+    if (["ArrowDown", "ArrowUp"].includes(e.key)) {
+      e.preventDefault();
+      popup.children[selected].classList.remove("highlight");
+      selected =
+        (selected + (e.key === "ArrowDown" ? 1 : -1) + matches.length) %
+        matches.length;
+      popup.children[selected].classList.add("highlight");
+      popup.children[selected].scrollIntoView({ block: "nearest" });
+      return;
+    }
+    if (["Enter", "Tab"].includes(e.key)) {
+      e.preventDefault();
+      mention(matches[selected]);
+      return;
+    }
+  }
+  if (
+    e.key === "Enter" &&
+    !e.shiftKey &&
+    !matchMedia("(pointer:coarse)").matches
+  ) {
+    e.preventDefault();
+    send();
+  }
+};
+function picker(open) {
+  $("picker").hidden = !open;
+  $("stickers").setAttribute("aria-expanded", String(open));
+  $("suggestions").hidden = true;
+}
+let mode = "sticker";
+function drawPicker() {
+  const panel = $("picker"),
+    modes = el("div", "modes");
+  for (const [id, title] of [
+    ["sticker", "贴纸"],
+    ["inline", "行内表情"],
+    ["emoji", "颜文字"],
+  ]) {
+    const b = button(title, "", () => {
+      mode = id;
+      drawPicker();
+    });
+    b.setAttribute("aria-pressed", String(mode === id));
+    modes.append(b);
+  }
+  panel.replaceChildren(modes);
+  if (mode === "emoji") {
+    for (const face of [
+      "🍊",
+      "💕",
+      "☕",
+      "(๑•̀ㅂ•́)و",
+      "(｡•́︿•̀｡)",
+      ">_<",
+      "🥹",
+      "🤣",
+      "👍",
+    ])
+      panel.append(button(face, "emoji", () => insert(face)));
+  } else
+    for (const item of pack) {
+      const btn = button("", "", () => {
+        if (mode === "inline") {
+          insert(markup(item));
+          return;
+        }
+        clearMedia();
+        draft().sticker = item;
+        picker(false);
+        composeBar();
+      });
+      const img = el("img");
+      img.src = item.src;
+      img.alt = btn.title = item.name;
+      btn.append(img);
+      panel.append(btn);
+    }
+}
+$("stickers").onclick = () => {
+  drawPicker();
+  picker($("picker").hidden);
+};
+document.addEventListener("pointerdown", (e) => {
+  if (!e.target.closest("#picker,#stickers,#suggestions,#at,#message"))
+    picker(false);
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") picker(false);
+});
+function clearMedia() {
+  const d = draft();
+  if (d.photo) URL.revokeObjectURL(d.src);
+  d.photo = d.sticker = d.src = null;
+}
+function attach(file) {
+  if (!file || busy) return;
+  if (
+    !/^image\/(jpeg|png|webp|gif)$/.test(file.type) ||
+    file.size > 6 * 1024 * 1024
+  )
+    return toast(errors.BAD_IMAGE);
+  clearMedia();
+  draft().photo = file;
+  draft().src = URL.createObjectURL(file);
+  picker(false);
+  composeBar();
+}
+$("upload").onclick = () => $("file").click();
+$("file").onchange = () => {
+  attach($("file").files[0]);
+  $("file").value = "";
+};
+input.onpaste = (e) => {
+  const file = e.clipboardData?.files[0];
+  if (file) {
+    e.preventDefault();
+    attach(file);
+  }
+};
+function composeBar() {
+  const d = draft(),
+    previewBox = $("preview");
+  $("quote").hidden = !d.quote;
+  if (d.quote)
+    $("quote").replaceChildren(
+      el("span", "", `↪ ${nick(d.quote)} · ${summary(d.quote)}`),
+      button("×", "remove", () => {
+        d.quote = null;
+        composeBar();
+      }),
+    );
+  previewBox.hidden = !d.photo && !d.sticker;
+  if (!previewBox.hidden) {
+    const img = el("img");
+    img.src = d.src || d.sticker.src;
+    img.alt = d.sticker?.name || "图片";
+    previewBox.replaceChildren(
+      img,
+      el("small", "", `发送${d.sticker ? "贴纸" : "图片"}\n文字保留在草稿里`),
+      button("×", "remove", () => {
+        clearMedia();
+        composeBar();
+      }),
+    );
+  }
+  $("identity").textContent =
+    (me ? me.name : "取昵称") +
+    " · " +
+    (room === "lobby" ? "跨站公开" : "本站公开");
+  $("send").disabled = busy || !ready;
+  input.readOnly = busy;
+  $("send").title = me ? "发送 (Enter)" : "取昵称后发言";
+  for (const btn of document.querySelectorAll("#rooms button,#composer button"))
+    btn.disabled = busy || (btn.id === "send" && !ready);
+}
+function settings() {
+  if (busy) return;
+  const note = el(
+    "p",
+    "",
+    room === "lobby"
+      ? "这里的发言会同步到 Matrix 互联大厅和友站。"
+      : "这里的消息仅发送到本站的公开房间。",
+  );
+  if (me) {
+    openDialog(
+      "我的茶会通行证",
+      note,
+      memberRow({ name: me.name, sender: me.user }, () =>
+        profile({ name: me.name, sender: me.user }),
+      ),
+      el("small", "address", me.user),
+      copyButton("复制 ID", me.user),
+      button("退出身份", "pill danger", () =>
+        openDialog(
+          "退出茶室？",
+          el("p", "", "退出后这个访客身份无法恢复，已发出的消息仍会保留。"),
+          button("确认退出", "primary", () => mutate("logout", {})),
+        ),
+      ),
+    );
+    return;
+  }
+  const field = el("input");
+  field.placeholder = "昵称，最多 16 字";
+  field.maxLength = 16;
+  field.autocomplete = "nickname";
+  field.setAttribute("aria-label", "昵称");
+  const submit = button("领通行证", "primary", () => {
+    if (field.value.trim()) mutate("session", { name: field.value.trim() });
+  });
+  field.onkeydown = (e) => {
+    if (e.key === "Enter" && !e.isComposing) submit.click();
+  };
+  openDialog(
+    "放学后，怎么称呼你？",
+    note,
+    field,
+    el(
+      "small",
+      "",
+      preview
+        ? "本地预览只读，请在博客正式域名下发言。"
+        : "首次发言时加入房间。访客身份保存在这台设备上，有效期 30 天。",
+    ),
+    submit,
+  );
+  field.focus();
+}
+$("identity").onclick = $("settings").onclick = settings;
+function pause() {
+  clearTimeout(timer);
+  controller?.abort();
+}
+async function mutate(action, params) {
+  if (busy) return;
+  busy = true;
+  pause();
+  composeBar();
+  picker(false);
+  const d = draft();
+  try {
+    const payload = {
+      txn: crypto.randomUUID(),
+      publicLobby: room === "lobby",
+      ...params,
+    };
+    if (action === "photo") {
+      const query = new URLSearchParams({
+        room,
+        txn: payload.txn,
+        publicLobby: String(payload.publicLobby),
+      });
+      if (payload.reply) query.set("reply", payload.reply);
+      await request("/photo?" + query, d.photo);
+    } else {
+      const account = ["logout", "session"].includes(action);
+      const result = await request(
+        "/" + action + (account ? "" : "?room=" + room),
+        account ? params : payload,
+      );
+      if (action === "session") {
+        me = result;
+        lastBeat = 0;
+      }
+      if (action === "logout") {
+        me = null;
+        for (const key in drafts) {
+          if (drafts[key].src) URL.revokeObjectURL(drafts[key].src);
+          drafts[key] = emptyDraft();
+        }
+        input.value = "";
+        resize();
+      }
+    }
+    if (action === "send" || action === "photo") {
+      if (action === "send" && !params.sticker) {
+        input.value = d.text = "";
+        d.mentions.clear();
+        resize();
+      }
+      clearMedia();
+      d.quote = d.retry = null;
+      bottom();
+    }
+    if (action === "redact" && d.quote?.id === params.event) d.quote = null;
+    dialog.close();
+    revision = "";
+    if (!matchMedia("(pointer:coarse)").matches) input.focus();
+  } catch (e) {
+    const message =
+      e instanceof TypeError ? "网络异常，请稍后重试。" : e.message;
+    if (dialog.open) {
+      $("formError")?.remove();
+      const error = el("p", "danger", message);
+      error.id = "formError";
+      content.append(error);
+    } else toast(message);
+  } finally {
+    busy = false;
+    composeBar();
+    load();
+  }
+}
+function send() {
+  if (busy || !ready) return;
+  if (!me) {
+    settings();
+    return;
+  }
+  const d = draft();
+  let body = d.photo || d.sticker ? "" : input.value.trim();
+  if (!body && !d.sticker && !d.photo) return;
+  const mentions = new Set();
+  for (const [label, id] of [...d.mentions].sort(
+    ([a], [b]) => b.length - a.length,
+  )) {
+    if (!body.includes(label)) continue;
+    body = body.replaceAll(label, (value, offset, source) => {
+      const next = source[offset + value.length];
+      if (next && /[\p{L}\p{N}:_-]/u.test(next)) return value;
+      mentions.add(id);
+      return id;
+    });
+  }
+  for (const p of people) if (body.includes(p.sender)) mentions.add(p.sender);
+  const payload = {
+    body,
+    mentions: [...mentions],
+    sticker: d.sticker?.id,
+    reply: d.quote?.id,
+  };
+  const signature = JSON.stringify([payload, d.src]);
+  if (d.retry?.signature !== signature)
+    d.retry = { signature, txn: crypto.randomUUID() };
+  mutate(d.photo ? "photo" : "send", { ...payload, txn: d.retry.txn });
+}
+$("composer").onsubmit = (e) => {
+  e.preventDefault();
+  send();
+};
+function nav() {
+  $("rooms").replaceChildren(
+    ...Object.entries(rooms).map(([key, title]) => {
+      const btn = button(title, "", () => changeRoom(key));
+      btn.insertAdjacentHTML(
+        "afterbegin",
+        icon(key === "lobby" ? "chat" : "heart"),
+      );
+      if (key === room) btn.setAttribute("aria-current", "page");
+      return btn;
+    }),
+  );
+}
+function changeRoom(key) {
+  if (key === room || busy) return;
+  pause();
+  room = key;
+  ready = false;
+  events = [];
+  people = [];
+  pins = [];
+  topic = revision = "";
+  canPin = false;
+  unread = page = 0;
+  tab = room === "local" ? "local" : "remote";
+  input.value = draft().text;
+  resize();
+  picker(false);
+  $("latest").hidden = true;
+  connect();
+}
+function roster() {
+  const list = online();
+  $("faces").replaceChildren(...list.slice(0, 3).map(avatar));
+  $("count").textContent = ready ? `${list.length} 人在线` : "连接中";
+  $("topic").textContent = pins.length
+    ? `置顶 ${pins.length} · ${summary(pins[0])}`
+    : topic || "放学了，来聊聊今天的事吧！";
+  showPhone();
+}
+async function load() {
+  pause();
+  if (document.hidden || busy) return;
+  const active = (controller = new AbortController());
+  let delay = 4000;
+  try {
+    const data = await request(
+      `/events?room=${room}&since=${revision}`,
+      undefined,
+      active.signal,
+    );
+    if (active.signal.aborted) return;
+    if (!data.unchanged) {
+      const last = events.at(-1),
+        follow = !ready || atEnd();
+      const changed =
+        JSON.stringify(events) !== JSON.stringify(data.events) ||
+        me?.user !== data.me?.user ||
+        !ready;
+      ({ events, people, pins, topic, me, revision, canPin } = data);
+      if (last && events.at(-1)?.id !== last.id) {
+        const i = events.findIndex((m) => m.id === last.id);
+        if (i >= 0) {
+          const incoming = events
+            .slice(i + 1)
+            .filter((m) => m.sender !== me?.user);
+          if (incoming.length) play();
+          if (!follow) unread += incoming.length;
+        }
+      }
+      ready = true;
+      if (changed) {
+        render(follow);
+        historyBox.onscroll();
+      }
+      roster();
+      composeBar();
+    }
+    $("sync").textContent = preview
+      ? "本地只读预览"
+      : room === "lobby"
+        ? "● Matrix 互联中"
+        : "● 已连接";
+    if (me && !preview && Date.now() - lastBeat > 18000) {
+      lastBeat = Date.now();
+      request("/heartbeat?room=" + room, {}).catch(() => {
+        lastBeat = 0;
+      });
+    }
+  } catch (e) {
+    if (active.signal.aborted) return;
+    delay = 12000;
+    $("sync").textContent = "连接中断 · 正在重试";
+    if (!ready)
+      historyBox.replaceChildren(button("暂时连不上，点此重试", "quiet", load));
+  } finally {
+    if (!active.signal.aborted) timer = setTimeout(load, delay);
+  }
+}
+function connect() {
+  nav();
+  roster();
+  composeBar();
+  $("sync").textContent = "连接中";
+  historyBox.replaceChildren(el("p", "quiet", `正在接入${rooms[room]}…`));
+  load();
+}
+document.addEventListener("visibilitychange", () =>
+  document.hidden ? pause() : load(),
+);
+window.addEventListener("online", load);
+window.addEventListener("pageshow", (e) => {
+  if (e.persisted) load();
+});
+window.addEventListener("pagehide", pause);
+function fit() {
+  const follow = atEnd();
+  if (window.visualViewport?.scale === 1)
+    document.documentElement.style.setProperty(
+      "--height",
+      visualViewport.height + "px",
+    );
+  resize();
+  if (follow) bottom();
+}
+window.visualViewport?.addEventListener("resize", fit);
+window.addEventListener("resize", () => {
+  if (window.innerWidth > 900) sheet.close();
+});
+updateSound();
+connect();
+fit();
