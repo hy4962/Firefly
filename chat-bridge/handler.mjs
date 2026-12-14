@@ -82,6 +82,12 @@ const cfg = (env) => ({
 	siteUrl: env.SITE_URL || DEFAULTS.SITE_URL,
 	prefix: env.IDENTITY_PREFIX || DEFAULTS.IDENTITY_PREFIX,
 	ownerId: env.OWNER_ID || DEFAULTS.OWNER_ID,
+	ownerIds: new Set(
+		String(env.OWNER_ID || DEFAULTS.OWNER_ID)
+			.split(",")
+			.map((s) => s.trim())
+			.filter(Boolean),
+	),
 	walineApi: env.WALINE_API || "", 
 	origins: (env.ALLOW_ORIGINS || DEFAULTS.ALLOW_ORIGINS).split(",").map((s) => s.trim()).filter(Boolean),
 });
@@ -1393,7 +1399,7 @@ async function handleMatrixLogin(c, request, ip) {
 			avatar: rawAvatar.startsWith("mxc://")
 				? `${requestOrigin(request)}/api/media?u=${enc(rawAvatar)}`
 				: "",
-			admin: !!c.ownerId && uid === c.ownerId,
+			admin: c.ownerIds.has(uid),
 		},
 	});
 }
@@ -3514,7 +3520,7 @@ async function jukeWho(c, room, token) {
 			const pl = await mxJson(c, `/_matrix/client/v3/rooms/${enc(room.id)}/state/m.room.power_levels/`, {});
 			if (pl.ok && pl.data && typeof pl.data === "object") {
 				const users = pl.data.users || {};
-				admin = Number(users[id] ?? pl.data.users_default ?? 0) >= 50 || (!!c.ownerId && id === c.ownerId);
+				admin = Number(users[id] ?? pl.data.users_default ?? 0) >= 50 || c.ownerIds.has(id);
 			}
 		} catch (_) {}
 		who = { id, name, admin };

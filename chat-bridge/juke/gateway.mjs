@@ -47,7 +47,13 @@ const YTDLP_PATH = process.env.YTDLP_PATH || "/usr/local/bin/yt-dlp";
 // 这里自己拿 bearer token 去问 Matrix / 留言板，判定结果缓存 5 分钟。
 const MATRIX_HS = (process.env.MATRIX_HS || "https://matrix.0dm.cn").replace(/\/+$/, "");
 const WALINE_API = (process.env.WALINE_API || "https://waline.0dm.cn").replace(/\/+$/, "");
-const OWNER_ID = process.env.OWNER_ID || "@heyuan:matrix.0dm.cn";
+// OWNER_ID 支持逗号分隔多个 uid：站长有 Matrix 主号 + 留言板座位号时一次写全。
+const OWNER_IDS = new Set(
+	String(process.env.OWNER_ID || "@heyuan:matrix.0dm.cn")
+		.split(",")
+		.map((s) => s.trim())
+		.filter(Boolean),
+);
 const MATRIX_ROOMS = {
 	lobby: process.env.ROOM_ID || "!CKQYQ95MT69FlskJmkcEbSmkd72I6CTgnf_nITckm4I",
 	chat: process.env.CHAT_ROOM_ID || "!SKwkPyDSYsvMsjJWCi:matrix.0dm.cn",
@@ -79,7 +85,7 @@ async function resolveAdmin(token, roomKey) {
 	let admin = false;
 	const who = await fetchJsonQuiet(`${MATRIX_HS}/_matrix/client/v3/account/whoami`, auth);
 	if (who?.user_id) {
-		if (OWNER_ID && who.user_id === OWNER_ID) {
+		if (OWNER_IDS.has(who.user_id)) {
 			admin = true;
 		} else {
 			const roomId = MATRIX_ROOMS[roomKey] || MATRIX_ROOMS.lobby;
