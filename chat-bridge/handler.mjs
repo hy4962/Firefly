@@ -411,6 +411,8 @@ const CHATTER_SCAN_TIMEOUT = 8_000;
 
 async function scanTotalChatters(c, roomId) {
 	const senders = new Set();
+	// 累计人数不该把桥接服务账号算成「来过的茶友」
+	const bridgeId = await whoAmI(c, c.bridgeToken);
 	let from = "";
 	for (let page = 0; page < 120; page += 1) {
 		const qs = new URLSearchParams({
@@ -428,11 +430,12 @@ async function scanTotalChatters(c, roomId) {
 		const chunk = Array.isArray(data.chunk) ? data.chunk : [];
 		for (const ev of chunk) {
 			if (ev?.type === "m.room.message" && ev.sender) {
-				senders.add(ev.sender);
+				if (ev.sender !== bridgeId) senders.add(ev.sender);
 			} else if (
 				ev?.type === "m.room.member" &&
 				ev.state_key &&
-				ev.content?.membership === "join"
+				ev.content?.membership === "join" &&
+				ev.state_key !== bridgeId
 			) {
 				senders.add(ev.state_key);
 			}
@@ -2149,7 +2152,10 @@ async function buildRoom(c, base, room, url) {
 	// 探测名单：外站成员也要探，不能只探本站+刚发言的——
 	// 人家在自己站点挂着不说话，恰恰是「其他站点在线」最常见的样子。
 	// getPresenceMap 有 20s 缓存 + 单请求 2.5s 超时并行，100+ 人也不会拖死接口。
-	const probeIds = [...members.keys()].slice(0, 140);
+	// 桥接账号常年挂着一条 /sync 长轮询，Synapse 永远视它为在线：
+	// 它是服务账号不是茶友，在线名单、计数、成员目录都不该出现它。
+	const bridgeId = await whoAmI(c, c.bridgeToken);
+	const probeIds = [...members.keys()].filter((id) => id !== bridgeId).slice(0, 140);
 	const presence = await getPresenceMap(c, room.id, probeIds);
 	// 友站会把最近几分钟仍有 presence 的 Matrix 用户算在线；
 	// 2 分钟太紧，外站心跳稍慢就会被漏掉，页面上就比友站少几个人。
@@ -2166,7 +2172,7 @@ async function buildRoom(c, base, room, url) {
 		// 都没有就退到「刚说过话」兜底
 		return active.has(id);
 	};
-	const list = [...members.entries()].map(([id, m]) => {
+	const list = [...members.entries()].filter(([id]) => id !== bridgeId).map(([id, m]) => {
 		const domain = id.split(":")[1] || "";
 		return {
 			id,

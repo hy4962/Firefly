@@ -22,6 +22,15 @@ if (!env.CYAPI_KEY) {
 	} catch (_) {}
 }
 
+// 桥接账号令牌同理可换专号：挂载目录放 .bridge-token 即覆盖容器 env 里的旧值
+//（env 保留作后备）。桥接不再借站长的 @heyuan 挂常驻 /sync，
+// 免得 Synapse 把「桥接在线」当成站长在线。
+try {
+	const tokenPath = fileURLToPath(new URL("./.bridge-token", import.meta.url));
+	const fileToken = readFileSync(tokenPath, "utf8").trim();
+	if (fileToken) env.BRIDGE_TOKEN = fileToken;
+} catch (_) {}
+
 const server = http.createServer(async (req, res) => {
 		const chunks = [];
 		for await (const chunk of req) chunks.push(chunk);
