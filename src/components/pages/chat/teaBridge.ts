@@ -270,6 +270,9 @@ class TeaBridgeSocket extends EventTarget {
 	private msgSeq = 0;
 	private closed = false;
 	private jukeSocket: WebSocket | null = null;
+	// 点歌台 socket 还在 CONNECTING 时直接 send 会抛 InvalidStateError
+	//（切房间 / 重连窗口里 chat 侧照样在推 music:* 包）。先入队，open 后补发。
+	private jukeOutbox: string[] = [];
 	private seenRedactions = new Set<string>();
 	private pinnedKey = "";
 	private typingSnapshot = "";
@@ -298,6 +301,8 @@ class TeaBridgeSocket extends EventTarget {
 	private openJukeSocket() {
 		if (!nativeWebSocket) return;
 		this.jukeSocket?.close();
+		// 新连接对应（可能）新房间，旧房间积压的包不能补发到新房间。
+		this.jukeOutbox = [];
 		const wsBase = this.base.replace(/^http/, "ws");
 		// 带上 token：网关要靠它去 Matrix / 留言板核实站长身份，
 		// 不带的话改轮播、改别人歌单这类站长操作一律被拒。
@@ -314,6 +319,15 @@ class TeaBridgeSocket extends EventTarget {
 					token: this.token || undefined,
 				}),
 			);
+			const pending = this.jukeOutbox;
+			this.jukeOutbox = [];
+			for (const payload of pending) {
+				try {
+					socket.send(payload);
+				} catch {
+					// 连接刚好又断了：丢掉这包，后续状态会由 music:state 全量刷新。
+				}
+			}
 		});
 		socket.addEventListener("message", (event) => {
 			if (typeof event.data !== "string") return;
@@ -324,6 +338,19 @@ class TeaBridgeSocket extends EventTarget {
 				// 非 JSON 心跳帧忽略。
 			}
 		});
+	}
+
+	private sendJuke(payload: string) {
+		const socket = this.jukeSocket;
+		if (!socket) return;
+		if (socket.readyState === 1) {
+			socket.send(payload);
+			return;
+		}
+		// 0 = CONNECTING：排队等 open；CLOSING/CLOSED：直接丢，重连后靠全量同步。
+		if (socket.readyState === 0 && this.jukeOutbox.length < 50) {
+			this.jukeOutbox.push(payload);
+		}
 	}
 
 	/** 茶室房间 id 与 juke 网关房间 id 不同：interconnect → lobby。 */
@@ -791,7 +818,7 @@ class TeaBridgeSocket extends EventTarget {
 			default:
 				// 点歌台包交给本地 juke 网关，其余（presence:audio 等）无需转发。
 				if (typeof packet?.type === "string" && packet.type.startsWith("music:")) {
-					this.jukeSocket?.send(JSON.stringify(this.mapJukeRoomOut(packet)));
+					this.sendJuke(JSON.stringify(this.mapJukeRoomOut(packet)));
 				}
 				break;
 		}
