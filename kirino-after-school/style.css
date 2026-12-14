@@ -1629,8 +1629,23 @@ main {
   min-width: 0;
 }
 .meta time,
+.quick-reply,
 .more {
   flex: none;
+}
+.quick-reply {
+  gap: 3px;
+  min-width: 28px;
+  height: 28px;
+  margin: -5px -2px;
+  padding-inline: 5px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 700;
+}
+.quick-reply .icon {
+  width: 17px;
+  height: 17px;
 }
 .more {
   font-size: 10px;
@@ -1640,10 +1655,14 @@ main {
   margin-block: -3px;
   border-radius: 8px;
 }
-.more:hover {
+.more:hover,
+.quick-reply:hover,
+.quick-reply:focus-visible,
+.quick-reply:active {
   background: #ffe5aa;
 }
 .nick {
+  display: block;
   font-weight: 850;
 }
 .badge {
@@ -1876,6 +1895,9 @@ main {
   }
   .meta {
     gap: 5px;
+  }
+  .quick-reply span {
+    display: none;
   }
   .badge {
     max-width: 25vw;

@@ -6,6 +6,7 @@ const icons = {
   pen: '<path d="m4 16-1 5 5-1L21 7q1-1 0-2l-2-2q-1-1-2 0zM14 6l4 4"/>',
   bookmark:
     '<path d="m12 2 3.1 6.4 7 1-5.1 5 1.2 7L12 18l-6.2 3.4 1.2-7-5.1-5 7-1Z"/>',
+  reply: '<path d="m9 14-5-5 5-5M4 9h10a6 6 0 0 1 6 6v4"/>',
   prev: '<path d="m15 5-7 7 7 7"/>',
   next: '<path d="m9 5 7 7-7 7"/>',
   chat: '<path d="M21 11.5a8 8 0 0 1-8 8H9L4 22l.9-5.1A8.5 8.5 0 0 1 3 11.5 8.5 8.5 0 0 1 11.5 3h1A8.5 8.5 0 0 1 21 11.5Z"/><path d="M8 11.5h.1m3.9 0h.1m3.9 0h.1"/>',
@@ -383,9 +384,13 @@ function entry(m) {
   star.id = "keep" + m.id;
   star.setAttribute("aria-label", "收藏");
   star.setAttribute("aria-pressed", String(state.saved.includes(m.id)));
+  const reply = button("", "quick-reply", () => replyTo(m));
+  reply.innerHTML = icon("reply") + "<span>回复</span>";
+  reply.title = "回复 " + nick(m);
+  reply.setAttribute("aria-label", reply.title);
   const more = button("•••", "more", () => details(m));
   more.setAttribute("aria-label", "消息操作");
-  meta.append(label, badge, time, star, more);
+  meta.append(label, badge, time, star, reply, more);
   stack.append(meta);
   if (m.reply) {
     const target = lookup(m.reply);
@@ -558,14 +563,17 @@ $("notice").onclick = () => {
     ),
   );
 };
+function replyTo(m) {
+  if (busy) return;
+  if (dialog.open) dialog.close();
+  picker(false);
+  draft().quote = m;
+  composeBar();
+  input.focus();
+}
 function details(m) {
   const actions = el("div", "options");
-  const reply = button("回复", "primary", () => {
-    draft().quote = m;
-    dialog.close();
-    composeBar();
-    input.focus();
-  });
+  const reply = button("回复", "primary", () => replyTo(m));
   const saveBtn = button(
     state.saved.includes(m.id) ? "取消收藏" : "☆ 收藏",
     "pill",
