@@ -1226,11 +1226,6 @@ function settings() {
       ...(person
         ? [el("small", "address", me.user), copyButton("复制 Matrix ID", me.user)]
         : [button("重新同步", "pill", () => accountChanged(account))]),
-      ...(me?.legacyUser
-        ? [button("旧账号 @heyuan · 查看本房间发言", "pill", () =>
-            profile(member(me.legacyUser) || { sender: me.legacyUser, name: "HY" }),
-          )]
-        : []),
       button("退出茶室和博客评论", "pill danger", logoutWaline),
     );
     return;
