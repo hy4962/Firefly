@@ -5,6 +5,17 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { station, search, parseLyrics, lyrics } from "./radio.mjs";
 import { safeTrack } from "./catalog.mjs";
+import { roomClock } from "../kirino-after-school/radio-preview/music.js";
+
+test("room clock resists slow polls, follows track changes and resets after sleep", () => {
+  const clock = roomClock();
+  assert.equal(clock.anchor(10000, 11050, 1000, 1100), 0);
+  assert.equal(clock.anchor(10000, 13000, 2000, 5000), 0);
+  assert.equal(clock.anchor(15000, 16500, undefined, 6700), 5000);
+  assert.equal(clock.anchor(15000, 51000, 40000, 40200), 4100);
+  clock.reset();
+  assert.equal(clock.anchor(15000, 61000, 41000, 41400), -4800);
+});
 
 const a = { user: "@a", name: "A" }, b = { user: "@b", name: "B" };
 test("lyrics handle offsets, repeated stamps, translations and cache", async t => {

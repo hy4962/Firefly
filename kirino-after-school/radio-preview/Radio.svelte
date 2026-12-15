@@ -5,7 +5,7 @@
     Mail, MessageCircleHeart, Music2, Play, Plus, Search,
     SkipForward, Volume2, VolumeX, X,
   } from "lucide-svelte";
-  import { player, tracks } from "./music.js";
+  import { player, roomClock, tracks } from "./music.js";
   import { mixtape } from "../../tea-server/catalog.mjs";
   import Lyrics from "./Lyrics.svelte";
 
@@ -16,6 +16,7 @@
   export let showChat;
   export let widget;
   const audio = player();
+  const timing = roomClock();
   const clock = t => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`;
   const tabs = ["待播", "点歌", "歌词", "歌单", "榜单"];
   let mini, slip, results, search, noteField;
@@ -47,7 +48,12 @@
     const timer = setInterval(() => {
       if (started) elapsed = position();
     }, 250);
-    const resume = () => { if (!document.hidden) poll(); };
+    const resume = () => {
+      if (!document.hidden) {
+        timing.reset();
+        poll();
+      }
+    };
     document.addEventListener("visibilitychange", resume);
     return () => {
       document.removeEventListener("visibilitychange", resume);
@@ -93,6 +99,7 @@
     }, 450);
   }
   function connect(key, who) {
+    timing.reset();
     bookSerial++;
     book = undefined;
     favorite = false;
@@ -123,7 +130,7 @@
         : await chat.request("/radio?room=" + channel);
       if (n !== serial) return;
       if (beat) lastBeat = Date.now();
-      sync(data, Math.min(1000, (performance.now() - before) / 2));
+      sync(data, before);
     } catch {
       if (n === serial && !started) current.title = "点歌台重连中…";
     } finally {
@@ -133,11 +140,11 @@
       }
     }
   }
-  function sync(data, lag = 0) {
+  function sync(data, sent) {
     const changed = started !== data.started || current.id !== data.current.id;
     ({ started, current, queue, history, votes, needed, voted, listeners } = data);
     favorite = !!data.favorite;
-    anchor = performance.now() - (data.now - started + lag);
+    anchor = timing.anchor(started, data.now, sent, performance.now());
     elapsed = position();
     if (listening && changed) start();
     else if (running && Math.abs(audio.elapsed() - elapsed) > 1.5) {

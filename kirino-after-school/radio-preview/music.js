@@ -1,5 +1,22 @@
 export { tracks } from "../../tea-server/catalog.mjs";
 
+// A slow response can span most of a lyric. Prefer recent low-latency samples.
+export function roomClock() {
+  let samples = [];
+  return {
+    reset() { samples = []; },
+    anchor(started, serverNow, sent, received) {
+      samples = samples.filter(s => received - s.time < 30000);
+      if (sent !== undefined) {
+        samples.push({ time: received, delay: received - sent, offset: serverNow - (sent + received) / 2 });
+      }
+      const best = samples.reduce((a, b) => a.delay < b.delay ? a : b,
+        { delay: Infinity, offset: serverNow - received });
+      return started - best.offset;
+    },
+  };
+}
+
 // Short original instrumentals keep the preview playable without a music API.
 async function renderDemo({ id, key, beat, seconds }) {
   const ctx = new OfflineAudioContext(1, Math.ceil(seconds * 24000), 24000);
