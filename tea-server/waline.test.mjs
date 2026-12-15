@@ -85,18 +85,35 @@ test("Waline verifies identity, keeps Matrix IDs stable and syncs avatars", asyn
   );
   account.objectId = 1;
   account.type = "administrator";
-  assert.equal((await signIn()).legacyUser, undefined);
   const { createHash } = await import("node:crypto");
   const path = "/state/waline/" + createHash("sha256").update("1").digest("hex");
-  const current = "@chiba_0c23ffa9c992a2529056f530:matrix.0dm.cn";
-  files.set(path, JSON.stringify({ ...JSON.parse(files.get(path)), user: current }));
-  assert.equal((await signIn()).legacyUser, undefined);
+  const hosted = "@chiba_0c23ffa9c992a2529056f530:matrix.0dm.cn";
+  const native = "@heyuan:matrix.0dm.cn";
+  await signIn();
+  files.set(path, JSON.stringify({ ...JSON.parse(files.get(path)), user: hosted }));
+  // The email is not verified yet, so the hosted ID stays.
+  assert.equal((await signIn()).user, hosted);
   account.email = "Owner@example.invalid";
-  const linked = await signIn();
-  assert.equal(linked.user, current);
-  assert.equal(linked.legacyUser, "@heyuan:matrix.0dm.cn");
+  const bound = await signIn();
+  assert.equal(bound.user, native);
+  assert.equal(bound.legacyUser, undefined);
+  assert.equal(JSON.parse(files.get(path)).user, native);
+  assert.deepEqual(changes.slice(-2), [
+    { displayname: "改名 · 折腾进行时" },
+    { avatar_url: "" },
+  ]);
+  // Later sign-ins, including non-admin types, keep the native ID.
+  assert.equal((await signIn()).user, native);
   account.type = "guest";
-  assert.equal((await signIn()).legacyUser, undefined);
+  assert.equal((await signIn()).user, native);
+  // A missing owner state never allocates a hosted guest.
+  files.delete(path);
+  const before = registrations;
+  account.type = "administrator";
+  const fresh = await signIn();
+  assert.equal(fresh.user, native);
+  assert.equal(registrations, before);
+  assert.equal(JSON.parse(files.get(path)).user, native);
   account = {};
   await assert.rejects(signIn(), /WALINE_EXPIRED/);
   await assert.rejects(

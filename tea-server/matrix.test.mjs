@@ -10,6 +10,7 @@ test("existing bridge reads and invites, guests send as themselves", async (t) =
   const roomId = "!example";
   const account = "@tearoom:matrix.0dm.cn";
   const guest = "@chiba_0123456789abcdef01234567:matrix.0dm.cn";
+  const native = "@heyuan:matrix.0dm.cn";
   let alias = "!unexpected",
     identity = "@different:matrix.0dm.cn";
   let invited = false;
@@ -55,7 +56,7 @@ test("existing bridge reads and invites, guests send as themselves", async (t) =
       options.headers.Authorization,
       guestRequest ? "Bearer guests-test" : "Bearer bridge-test",
     );
-    if (user) assert.equal(user, guest);
+    if (user) assert.ok(user === guest || user === native);
     if (url.pathname === "/_matrix/media/v3/upload") {
       assert.equal(options.headers["Content-Type"], "image/webp");
       return json({ content_uri: sticker.url });
@@ -91,7 +92,7 @@ test("existing bridge reads and invites, guests send as themselves", async (t) =
     if (path.endsWith("/joined_members")) return json({ joined: {} });
     if (path === "join/" + roomId) {
       attempts++;
-      assert.equal(user, guest);
+      assert.ok(user === guest || user === native);
       return invited
         ? json({ room_id: roomId })
         : json({ errcode: "M_FORBIDDEN" }, 403);
@@ -106,7 +107,7 @@ test("existing bridge reads and invites, guests send as themselves", async (t) =
       return json({});
     }
     if (path.includes("/send/m.room.message/")) {
-      assert.equal(user, guest);
+      assert.ok(user === guest || user === native);
       actions.push("send");
       return json({ event_id: "$ok" });
     }
@@ -133,10 +134,12 @@ test("existing bridge reads and invites, guests send as themselves", async (t) =
   assert.equal(await live.send(lobby, guest, "d", "hello"), "$ok");
   await live.send(lobby, guest, "e", "again");
   await live.send(lobby, guest, "f", "", "$other", { sticker: "kirino-cheer" });
+  // The owner's native account joins the invite-only lobby and sends too.
+  assert.equal(await live.send(lobby, native, "g", "native hello"), "$ok");
   assert.equal(sentSticker.url, sticker.url);
   assert.equal(sentSticker.info.w, 123);
   assert.equal(sentSticker.msgtype, undefined);
   assert.deepEqual(sentSticker["m.mentions"].user_ids, [account]);
-  assert.equal(attempts, 2);
-  assert.deepEqual(actions, ["invite", "send", "send"]);
+  assert.equal(attempts, 3);
+  assert.deepEqual(actions, ["invite", "send", "send", "send"]);
 });

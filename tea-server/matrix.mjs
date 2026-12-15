@@ -1,4 +1,4 @@
-import { reserve, isManaged } from "./numbers.mjs";
+import { reserve, isManaged, nativeUser } from "./numbers.mjs";
 import { pack } from "./pack.mjs";
 import { compose, mxc, relay, fragments, imageType } from "./content.mjs";
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
@@ -139,7 +139,7 @@ export async function room(key) {
   return rooms.get(key);
 }
 async function enter(r, user) {
-  if (!isManaged(user))
+  if (!isManaged(user) && user !== nativeUser)
     throw new Problem(403, "INVALID_GUEST");
   if (r.members.has(user)) return;
   const join = () => post("join/" + encode(r.id), {}, user);

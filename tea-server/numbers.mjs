@@ -5,6 +5,9 @@ import { dirname, join } from "node:path";
 export const legacyNamespace = "^@0dm(10009|100[1-9][0-9]|10[1-9][0-9]{2}|1[1-9][0-9]{3}|[2-9][0-9]{4}|[1-9][0-9]{5,}):matrix\\.0dm\\.cn$";
 export const numericNamespace = legacyNamespace.replace("(", "(0[1-9]|[1-9][0-9]{1,3}|");
 const numeric = new RegExp(numericNamespace);
+// The owner's native account. Never allocated by reserve(); the appservice
+// namespace carries it so the bridge may impersonate it.
+export const nativeUser = "@heyuan:matrix.0dm.cn";
 export function isManaged(id) {
   return numeric.test(id) || /^@chiba_[0-9a-f]{24}:matrix\.0dm\.cn$/.test(id);
 }

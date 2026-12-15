@@ -7,6 +7,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { mxc } from "./content.mjs";
+import { nativeUser } from "./numbers.mjs";
 import {
   Problem,
   register,
@@ -104,6 +105,26 @@ async function bind(file, account, onRegister) {
     .slice(0, 48)
     .join("");
   if (!name) throw new Problem(400, "INVALID_NAME");
+  // The site owner speaks as their native account, never as a hosted guest.
+  // An existing hosted ID migrates once; the profile is force-synced after.
+  const owner =
+    account.objectId === 1 &&
+    account.type === "administrator" &&
+    ownerEmailMatches(account.email);
+  let migrated = false;
+  if (owner) {
+    if (!old.user) {
+      old.user = nativeUser;
+      old.name = name;
+      writeFileSync(file, JSON.stringify(old), { mode: 0o600, flag: "wx" });
+    } else if (old.user !== nativeUser) {
+      old.user = nativeUser;
+      // Re-upload the avatar so the media belongs to the native account.
+      old.refreshAt = 0;
+      old.digest = null;
+      migrated = true;
+    }
+  }
   if (!old.user) {
     onRegister();
     old.user = await register(name);
@@ -129,23 +150,19 @@ async function bind(file, account, onRegister) {
   }
   if (old.name !== name || old.avatar !== next.avatar)
     await updateProfile(old.user, name, next.avatar, old);
-  if (JSON.stringify(old) !== JSON.stringify(next)) {
+  else if (migrated)
+    await updateProfile(old.user, name, next.avatar, {
+      ...old,
+      name: null,
+      avatar: null,
+    });
+  if (migrated || JSON.stringify(old) !== JSON.stringify(next)) {
     writeFileSync(file + ".tmp", JSON.stringify(next), { mode: 0o600 });
     renameSync(file + ".tmp", file);
     if (next.avatar) profileAvatars?.set(file, next.avatar);
     else profileAvatars?.delete(file);
   }
-  // Private history link only. Never use the legacy ID for Matrix requests.
-  const identity = { user: old.user, name, avatar: next.avatar, waline: true };
-  if (
-    account.objectId === 1 &&
-    account.type === "administrator" &&
-    ownerEmailMatches(account.email) &&
-    old.user === "@chiba_0c23ffa9c992a2529056f530:matrix.0dm.cn"
-  ) {
-    identity.legacyUser = "@heyuan:matrix.0dm.cn";
-  }
-  return identity;
+  return { user: old.user, name, avatar: next.avatar, waline: true };
 }
 
 export async function authenticate(header, refresh, onRegister) {
