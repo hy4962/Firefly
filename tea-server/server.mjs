@@ -21,6 +21,8 @@ import {
 } from "./matrix.mjs";
 
 import { imageType } from "./content.mjs";
+import { station, search } from "./radio.mjs";
+const radios = new Map();
 import { authenticate, isProfileAvatar } from "./waline.mjs";
 const origins = new Set(["https://www.0dm.cn", "https://0dm.cn"]);
 const expires = 30 * 86400;
@@ -143,7 +145,7 @@ async function handle(req, res) {
     const guest = me;
     me = await authenticate(
       req.headers.authorization,
-      route !== "GET /events" && route !== "POST /heartbeat",
+      !["GET /events", "POST /heartbeat", "GET /radio", "GET /songs", "POST /listen"].includes(route),
       () => {
         limit("waline:" + ip, 12, 3600000);
         limit("waline", 80, 3600000);
@@ -159,6 +161,11 @@ async function handle(req, res) {
       heartbeat(me);
       return me;
     }
+  }
+  if (route === "GET /songs") {
+    limit("songs:" + ip, 40, 60000);
+    limit("songs", 180, 60000);
+    return { songs: await search(url.searchParams.get("q")?.trim()) };
   }
   if (route === "POST /session") {
     if (me) return me;
@@ -195,6 +202,9 @@ async function handle(req, res) {
   if (
     ![
       "GET /events",
+      "GET /radio",
+      "POST /radio",
+      "POST /listen",
       "GET /source",
       "POST /send",
       "POST /redact",
@@ -208,6 +218,27 @@ async function handle(req, res) {
   if (!["local", "lobby"].includes(which))
     throw new Problem(400, "INVALID_ROOM");
   const r = await room(which);
+  if (["GET /radio", "POST /radio", "POST /listen"].includes(route)) {
+    if (!radios.has(which)) radios.set(which, station(`/state/radio-${which}.json`));
+    const radio = radios.get(which);
+    if (route === "GET /radio") return radio.snapshot(me?.user);
+    const data = await parse(req);
+    if (route === "POST /listen") {
+      if (typeof data.tab !== "string" || !uuid.test(data.tab) || typeof data.enabled !== "boolean")
+        throw new Problem(400, "INVALID_BODY");
+      limit("listen:" + ip, 90, 60000);
+      return radio.listen(data.tab, me?.user, data.enabled);
+    }
+    if (!me) throw new Problem(401, "SIGN_IN");
+    if (typeof data.txn !== "string" || !uuid.test(data.txn)) throw new Problem(400, "INVALID_TXN");
+    if (which === "lobby" && data.publicLobby !== true) throw new Problem(400, "CONFIRM_LOBBY");
+    limit(me.user, 4, 10000);
+    limit("post:" + ip, 25, 60000);
+    limit("site", 60, 60000);
+    return radio.change(me, data, (song, note) =>
+      send(r, me.user, data.txn, `点了《${song.title}》 · ${song.artist}${note ? " · " + note : ""}`,
+        undefined, { ticket: { song, note } }));
+  }
   if (route === "GET /events") {
     if (me?.waline) heartbeat(me);
     const events = await timeline(r);

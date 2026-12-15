@@ -124,6 +124,7 @@ function play() {
   } catch {}
 }
 function updateSound() {
+  studio?.setSound(state.sound);
   $("sound").innerHTML = icon(state.sound ? "volume" : "mute");
   $("sound").setAttribute("aria-pressed", String(state.sound));
   $("sound").title = state.sound ? "关闭提示音" : "开启提示音";
@@ -184,7 +185,9 @@ function bottom() {
 const api = "https://tea.0dm.cn";
 const preview =
   import.meta.env.DEV && ["localhost", "127.0.0.1"].includes(location.hostname);
-let account = walineUser();
+const audition = preview && new URLSearchParams(location.search).has("radio");
+let studio;
+let account = audition ? null : walineUser();
 const rooms = { lobby: "互联茶室", local: "本站闲聊" };
 const emptyDraft = () => ({
   text: "",
@@ -226,8 +229,16 @@ const summary = (m) =>
 const online = () => people.filter((p) => p.online);
 const fingerprint = (s) =>
   [...s].reduce((v, c) => (31 * v + c.charCodeAt(0)) >>> 0, 0);
-const media = (uri) => api + "/media?uri=" + encodeURIComponent(uri);
+const media = (uri) =>
+  audition ? uri : api + "/media?uri=" + encodeURIComponent(uri);
 const errors = {
+  BAD_TRACK: "这首歌没有可用的公开音源，换一首试试吧。",
+  CHANGED_TRACK: "已经换歌，请刷新后再试。",
+  DUPLICATE_TRACK: "这首歌已经在播放或排队了。",
+  QUEUE_FULL: "队列已满，或你已排了三首歌。",
+  NOT_OWN: "只能取消自己还在排队的歌。",
+  NOT_LISTENING: "请先加入收听再投票。",
+  MUSIC_OFFLINE: "暂时连不上曲库。",
   WALINE_EXPIRED: "Waline 登录已失效，请重新登录。",
   WALINE_OFFLINE: "暂时连不上 Waline，请稍后重试。",
   SIGN_IN: "访客身份已过期，请重新取昵称。",
@@ -241,6 +252,7 @@ const errors = {
   INVITE_REQUIRED: "大厅邀请待确认。",
 };
 async function request(path, body, signal) {
+  if (audition) return studio.request(room, path, body);
   if (preview && body) throw Error("本地预览只读，请在博客正式域名下发言。");
   const photo = body instanceof File;
   const headers = body && !photo ? { "Content-Type": "application/json" } : {};
@@ -294,6 +306,7 @@ function copyButton(label, value) {
   return btn;
 }
 function jump(m) {
+  studio?.showChat();
   if (sheet.open) sheet.close();
   dialog.close();
   const target = $("msg" + m.id);
@@ -301,7 +314,10 @@ function jump(m) {
     details(m);
     return;
   }
-  target.scrollIntoView({ block: "center" });
+  // Center within the log only; scrollIntoView also moves the clipped page.
+  const row = target.getBoundingClientRect();
+  const log = historyBox.getBoundingClientRect();
+  historyBox.scrollTop += row.top - log.top + (row.height - log.height) / 2;
   target.classList.add("flash");
   setTimeout(() => target.classList.remove("flash"), 900);
 }
@@ -340,6 +356,7 @@ function appendText(node, text) {
   }
 }
 function bodyOf(m) {
+  if (studio && m.song) return studio.ticket(m);
   const node = el("div", m.media && m.sticker ? "sent-sticker" : "bubble");
   if (m.media) {
     const picture = image(
@@ -663,6 +680,10 @@ let tab = "remote",
   page = 0;
 const tabs = ["local", "remote", "saved"];
 function showPhone() {
+  if (studio) {
+    studio.update({ room, user: me?.user, people, events, topic, pins, saved: state.saved.map(lookup).filter(Boolean) });
+    return;
+  }
   const local = online().filter((p) => p.local),
     remote = online().filter((p) => !p.local);
   const saved = state.saved.map(lookup).filter(Boolean);
@@ -800,7 +821,7 @@ function album() {
     grid,
   );
 }
-function fortune() {
+function dailyCard() {
   const day = new Date().toDateString();
   const cards = [
     [
@@ -832,6 +853,10 @@ function fortune() {
   ];
   const i = fingerprint(day + (me?.user || "")) % cards.length;
   const [title, note, phrase] = cards[i];
+  return { i, title, note, phrase };
+}
+function fortune() {
+  const { i, title, note, phrase } = dailyCard();
   const card = el("div", "fortune");
   card.append(portrait(i), el("strong", "", title), el("p", "", note));
   openDialog(
@@ -914,6 +939,7 @@ function insert(text, start = input.selectionStart, end = input.selectionEnd) {
     toast("草稿太长了。");
     return;
   }
+  studio?.showChat();
   input.setRangeText(text, start, end, "end");
   draft().text = input.value;
   picker(false);
@@ -1207,6 +1233,7 @@ function logoutWaline() {
 }
 function settings() {
   if (busy) return;
+  if (audition) return toast("本地试听身份，不会连接正式茶室");
   const note = el(
     "p",
     "",
@@ -1431,7 +1458,7 @@ function roster() {
 }
 async function load() {
   pause();
-  if (document.hidden || busy) return;
+  if ((audition ? !studio : document.hidden) || busy) return;
   const active = (controller = new AbortController());
   let delay = 4000;
   try {
@@ -1467,11 +1494,13 @@ async function load() {
       roster();
       composeBar();
     }
-    $("sync").textContent = preview
-      ? "本地只读预览"
-      : room === "lobby"
-        ? "● Matrix 互联中"
-        : "● 已连接";
+    $("sync").textContent = audition
+      ? "茶室 · 本地预览"
+      : preview
+        ? "本地只读预览"
+        : room === "lobby"
+          ? "● Matrix 互联中"
+          : "● 已连接";
     if (me && !me.waline && !preview && Date.now() - lastBeat > 18000) {
       lastBeat = Date.now();
       request("/heartbeat?room=" + room, {}).catch(() => {
@@ -1485,7 +1514,7 @@ async function load() {
     if (!ready)
       historyBox.replaceChildren(button("暂时连不上，点此重试", "quiet", load));
   } finally {
-    if (!active.signal.aborted) timer = setTimeout(load, delay);
+    if (!audition && !active.signal.aborted) timer = setTimeout(load, delay);
   }
 }
 function connect() {
@@ -1519,8 +1548,27 @@ window.addEventListener("resize", () => {
   if (window.innerWidth > 900) sheet.close();
 });
 updateSound();
-followWalineHost();
-watchWaline(accountChanged);
-resumeWaline().catch((e) => toast(e.message));
-connect();
-fit();
+if (!audition) {
+  followWalineHost();
+  watchWaline(accountChanged);
+}
+  import("./radio-preview/index.js").then(({ createStudio }) => {
+    studio = createStudio({
+      toast,
+      chat: {
+        rooms, nick, site, clock, jump, mention, changeRoom, insert, dailyCard, media,
+        request, settings, audition, readonly: preview && !audition,
+        refresh: () => { revision = ""; load().then(bottom); },
+        sound: state.sound, toggleSound: () => $("sound").click(),
+      },
+    });
+    if (!audition) resumeWaline().catch((e) => toast(e.message));
+    connect();
+    fit();
+    document.documentElement.classList.remove("tea-boot");
+  }).catch((error) => {
+    document.documentElement.classList.remove("tea-boot");
+    toast("翻盖机加载失败，请刷新重试");
+    console.error(error);
+    if (!audition) connect();
+  });

@@ -10,13 +10,9 @@ const localId = "!SKwkPyDSYsvMsjJWCi:matrix.0dm.cn";
 const base = process.env.HOMESERVER || "http://172.17.0.1:8008";
 const encode = encodeURIComponent;
 const token = JSON.parse(readFileSync("/run/chiba-as.yaml", "utf8")).as_token;
-export class Problem extends Error {
-  constructor(status, code, wait) {
-    super(code);
-    this.status = status;
-    this.wait = wait;
-  }
-}
+import { Problem } from "./problem.mjs";
+import { safeTrack } from "./catalog.mjs";
+export { Problem };
 async function matrix(method, path, user, body, query = {}) {
   const binary = Buffer.isBuffer(body);
   const url = new URL(
@@ -206,7 +202,7 @@ export async function send(
   txn,
   body,
   reply,
-  { sticker, photo, mentions = [] } = {},
+  { sticker, photo, mentions = [], ticket } = {},
 ) {
   if (
     !Array.isArray(mentions) ||
@@ -256,6 +252,7 @@ export async function send(
       stickerUrl,
       (id) => "@" + person(r, id).name.split(" · ")[0],
     );
+  if (ticket) content["cn.0dm.radio"] = ticket;
   content["m.mentions"] ??= {};
   if (target) {
     content["m.relates_to"] = { "m.in_reply_to": { event_id: target.id } };
@@ -433,6 +430,8 @@ function normalize(r, e) {
   )
     body = "[附件] " + body.slice(0, 100);
   const info = person(r, e.sender);
+  const ticket = c["cn.0dm.radio"];
+  const song = !origin && c.msgtype === "m.text" && safeTrack(ticket?.song);
   if (origin) {
     info.name = origin.name;
     info.actor = origin.actor;
@@ -440,6 +439,7 @@ function normalize(r, e) {
   }
   return {
     id: e.event_id,
+    ...(song && typeof ticket.note === "string" ? { song, note: ticket.note.slice(0, 60) } : {}),
     sender: e.sender,
     actor: info.actor,
     name: info.name,
