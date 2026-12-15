@@ -499,7 +499,7 @@ function profile(m) {
   results.id = "results";
   results.append(...recent.map(hit));
   const options = el("div", "row");
-  options.append(copyButton("复制 ID", p.sender));
+  options.append(copyButton("复制 Matrix ID", p.sender));
   if (current && !m.actor && p.sender !== "@archive:matrix.0dm.cn")
     options.prepend(button("@ 提及", "primary", () => mention(p)));
   openDialog(
@@ -1224,8 +1224,13 @@ function settings() {
       el("small", "", "Waline · 与博客评论共用账号"),
       note,
       ...(person
-        ? [el("small", "address", me.user), copyButton("复制 ID", me.user)]
+        ? [el("small", "address", me.user), copyButton("复制 Matrix ID", me.user)]
         : [button("重新同步", "pill", () => accountChanged(account))]),
+      ...(me?.legacyUser
+        ? [button("旧账号 @heyuan · 查看本房间发言", "pill", () =>
+            profile(member(me.legacyUser) || { sender: me.legacyUser, name: "HY" }),
+          )]
+        : []),
       button("退出茶室和博客评论", "pill danger", logoutWaline),
     );
     return;
@@ -1239,7 +1244,7 @@ function settings() {
         profile({ name: me.name, sender: me.user }),
       ),
       el("small", "address", me.user),
-      copyButton("复制 ID", me.user),
+      copyButton("复制 Matrix ID", me.user),
       el("small", "", "切换到博客账号后，原访客身份无法恢复。"),
       waline,
       button("退出身份", "pill danger", () =>
