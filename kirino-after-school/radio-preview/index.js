@@ -36,8 +36,10 @@ export function createStudio({ toast, chat }) {
     lobby: [
       message(2, pack[0].name, 9, { media: pack[0].src, sticker: true }),
       message(1, "广播室的钥匙在我这。", 8),
+      message(0, "", 7, { kind: "join" }),
       message(0, "借我一下！有首歌想放给大家听。", 6),
       song(0, tracks[0], "送给今天也努力了一整天的你。", 5),
+      message(1, "", 4, { kind: "redacted" }),
       message(5, "刚好赶上！我还在回家的电车上。", 3),
       message(1, "下一首我点了，先别摘耳机。", 1, { mentions: [me.user] }),
     ],
@@ -87,8 +89,16 @@ export function createStudio({ toast, chat }) {
         return structuredClone({ ...s, favorite: s.likes.some(t => t.id === s.current.id), now: Date.now() });
       }
       if (path.startsWith("/events?")) {
+        const messages = [], activity = [];
+        for (const m of events) {
+          if (m.kind) activity.push({ ...m, index: messages.length });
+          else messages.push(m);
+        }
         return {
-          events: events.slice(), people: key === "lobby" ? guests : guests.filter(p => p.local),
+          events: messages, activity, people: key === "lobby" ? guests : guests.filter(p => p.local),
+          reads: key === "lobby" ? [0, 2, 3].map((i) => ({
+            user: guests[i].sender, event: messages.at(-1).id, ts: messages.at(-1).time + 5000,
+          })) : [],
           topic: key === "lobby" ? "今日话题：哪首歌一响，你就想起放学路上？" : "今晚一起选一首晚安曲吧。",
           me, pins: events.filter(m => m.song).slice(0, 1), revision: String(events.length), canPin: false,
         };
@@ -116,7 +126,9 @@ export function createStudio({ toast, chat }) {
       if (path.startsWith("/redact?")) {
         const removed = events.find(m => m.id === body.event);
         if (removed?.media?.startsWith("blob:")) URL.revokeObjectURL(removed.media);
-        logs[key] = events.filter(m => m.id !== body.event);
+        if (removed) events[events.indexOf(removed)] = {
+          ...guests[5], id: removed.id, time: removed.time, kind: "redacted",
+        };
         return {};
       }
       throw Error("本地试听中，这项操作暂未接入。");

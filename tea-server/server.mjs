@@ -10,6 +10,8 @@ import {
   redact,
   Problem,
   watchPresence,
+  roomSignals,
+  publishSignal,
   preparePack,
   stickerHealth,
   heartbeat,
@@ -145,7 +147,7 @@ async function handle(req, res) {
     const guest = me;
     me = await authenticate(
       req.headers.authorization,
-      !["GET /events", "POST /heartbeat", "GET /radio", "GET /songs", "GET /lyrics", "GET /book", "POST /listen"].includes(route),
+      !["GET /events", "POST /heartbeat", "POST /signal", "GET /radio", "GET /songs", "GET /lyrics", "GET /book", "POST /listen"].includes(route),
       () => {
         limit("waline:" + ip, 12, 3600000);
         limit("waline", 80, 3600000);
@@ -217,6 +219,7 @@ async function handle(req, res) {
       "POST /pin",
       "POST /photo",
       "POST /heartbeat",
+      "POST /signal",
     ].includes(route)
   )
     throw new Problem(404, "NOT_FOUND");
@@ -254,6 +257,9 @@ async function handle(req, res) {
       me,
       room: r.id,
       events,
+      activity: r.activity,
+      canSignal: !!me && Object.hasOwn(r.names, me.user),
+      ...roomSignals(r, me?.user),
       people,
       pins: r.pins,
       topic: r.topic,
@@ -271,6 +277,13 @@ async function handle(req, res) {
     return { event_id, sender, type, origin_server_ts, content };
   }
   if (!me) throw new Problem(401, "SIGN_IN");
+  if (route === "POST /signal") {
+    limit("signal:" + me.user, 45, 60000);
+    const signal = await parse(req);
+    if (signal.user !== me.user) throw new Problem(403, "M_FORBIDDEN");
+    await publishSignal(r, me.user, signal);
+    return {};
+  }
   if (route === "POST /heartbeat") {
     await parse(req);
     heartbeat(me);

@@ -16,12 +16,14 @@ test("existing bridge reads and invites, guests send as themselves", async (t) =
   let invited = false;
   let attempts = 0;
   const actions = [];
+  const signals = [];
   const sticker = {
     url: "mxc://test.example/happy",
     body: "开心",
     info: { w: 100, h: 100 },
   };
   let sentSticker;
+  let history = [];
   t.after(() => {
     t.mock.restoreAll();
     syncBuiltinESMExports();
@@ -57,6 +59,10 @@ test("existing bridge reads and invites, guests send as themselves", async (t) =
       guestRequest ? "Bearer guests-test" : "Bearer bridge-test",
     );
     if (user) assert.ok(user === guest || user === native);
+    if (path.includes("/receipt/") || path.includes("/typing/")) {
+      signals.push([user, options.method, path, JSON.parse(options.body)]);
+      return json({});
+    }
     if (url.pathname === "/_matrix/media/v3/upload") {
       assert.equal(options.headers["Content-Type"], "image/webp");
       return json({ content_uri: sticker.url });
@@ -72,11 +78,12 @@ test("existing bridge reads and invites, guests send as themselves", async (t) =
       });
     if (path.startsWith("directory/")) return json({ room_id: alias });
     if (path.endsWith("/messages")) {
-      assert.ok(
-        JSON.parse(url.searchParams.get("filter")).types.includes("m.sticker"),
-      );
+      const { types } = JSON.parse(url.searchParams.get("filter"));
+      for (const type of ["m.sticker", "m.room.member", "m.room.message", "m.room.topic", "m.room.pinned_events"])
+        assert.ok(types.includes(type));
       return json({
         chunk: [
+          ...history.toReversed(),
           { type: "m.sticker", event_id: "$removed", sender: account, content: {} },
           {
             type: "m.sticker",
@@ -142,4 +149,93 @@ test("existing bridge reads and invites, guests send as themselves", async (t) =
   assert.deepEqual(sentSticker["m.mentions"].user_ids, [account]);
   assert.equal(attempts, 3);
   assert.deepEqual(actions, ["invite", "send", "send", "send"]);
+
+  await t.test("room activity stays in stream order and cannot expose redacted content", async () => {
+    const joined = { membership: "join", displayname: "Alice" };
+    const member = (id, content, prev, sender = guest) => ({
+      event_id: id, type: "m.room.member", state_key: guest, sender,
+      content, unsigned: { prev_content: prev },
+    });
+    const removed = (id, type, sender) => ({
+      event_id: id, type, sender: guest,
+      content: { msgtype: "m.text", body: "private" },
+      unsigned: { redacted_because: { sender, type: "m.room.redaction" } },
+    });
+    history = [
+      member("$invite", { membership: "invite" }, undefined, account),
+      member("$join", joined, { membership: "invite" }),
+      member("$noop", joined, joined),
+      member("$name", { ...joined, displayname: "Bob" }, joined),
+      member("$avatar", { ...joined, avatar_url: sticker.url }, joined),
+      removed("$gone", "m.room.message", guest),
+      { type: "m.room.message", sender: guest, event_id: "$normal",
+        content: { msgtype: "m.text", body: "hello" } },
+      removed("$moderated", "m.sticker", account),
+      { type: "m.room.redaction", sender: account, content: { redacts: "$moderated" } },
+      { type: "m.room.message", sender: guest, event_id: "$legacy", content: {} },
+      { type: "m.room.redaction", sender: guest, redacts: "$legacy", content: {} },
+      { type: "m.sticker", sender: guest, event_id: "$modern", content: {} },
+      { type: "m.room.redaction", sender: guest, content: { redacts: "$modern" } },
+      member("$kick", { membership: "leave" }, joined, account),
+      member("$cancel", { membership: "leave" }, { membership: "invite" }),
+      member("$leave", { membership: "leave" }, joined),
+      { type: "m.room.topic", state_key: "", event_id: "$topic", sender: account,
+        content: { topic: "hello" } },
+    ];
+    lobby.refreshed = 0;
+    lobby.pinIds = ["$gone"];
+    const messages = await live.timeline(lobby);
+    assert.deepEqual(messages.map(m => m.id), ["$other", "$normal"]);
+    assert.deepEqual(lobby.activity.map(a => [a.kind, a.index]), [
+      ["join", 1], ["rename", 1], ["avatar", 1], ["redacted", 1],
+      ["removed", 2], ["redacted", 2], ["redacted", 2],
+      ["kick", 2], ["leave", 2], ["topic", 2],
+    ]);
+    assert.equal(lobby.activity[1].previous, "Alice");
+    assert.equal(lobby.activity[7].sender, guest);
+    assert.equal(lobby.sources.has("$gone"), false);
+    assert.deepEqual(lobby.pins, []);
+    assert.doesNotMatch(JSON.stringify(lobby.activity), /private/);
+    await assert.rejects(live.send(lobby, guest, "h", "test", "$gone"), /OLD_REPLY/);
+  });
+
+  await t.test("only public room receipts reach joined members", async () => {
+    const send = data => live.publishSignal(lobby, guest, data);
+    await assert.rejects(send({ event: "$normal" }), /M_FORBIDDEN/);
+    lobby.names = { [guest]: {}, [native]: {} };
+    live.syncSignals(roomId, [
+      { type: "m.receipt", content: {
+        $normal: { "m.read": { [native]: { ts: 20 }, [guest]: { ts: 10, thread_id: "$root" } } },
+        $other: { "m.read": { [native]: { ts: 5 } }, "m.read.private": { [guest]: { ts: 25 } } },
+      } },
+      { type: "m.typing", content: { user_ids: [native, guest, account] } },
+    ]);
+    assert.deepEqual(live.roomSignals(lobby, guest), {
+      reads: [{ event: "$normal", user: native, ts: 20 }], typing: [native],
+    });
+    assert.deepEqual(live.roomSignals(lobby), { reads: [], typing: [] });
+    assert.deepEqual(live.roomSignals(await live.room("local"), guest).reads, []);
+    live.syncSignals(roomId, [{ type: "m.receipt", content: {
+      $other: { "m.read": {
+        [native]: { ts: 30, thread_id: "main" },
+        [guest]: { ts: 31, thread_id: "main" },
+      } },
+    } }]);
+    assert.deepEqual(live.roomSignals(lobby, guest).reads, [
+      { event: "$normal", user: native, ts: 20 },
+      { event: "$other", user: guest, ts: 31 },
+    ]);
+    live.syncSignals(roomId, [{ type: "m.typing", content: { user_ids: [] } }]);
+    assert.deepEqual(live.roomSignals(lobby, guest).typing, []);
+    await assert.rejects(send({ event: "$missing" }), /OLD_REPLY/);
+    await live.publishSignal(lobby, native, { event: "$other" });
+    await send({ event: "$normal" });
+    await send({ typing: true });
+    await send({ typing: false });
+    assert.deepEqual(signals, [
+      [guest, "POST", `rooms/${roomId}/receipt/m.read/$normal`, {}],
+      [guest, "PUT", `rooms/${roomId}/typing/${guest}`, { typing: true, timeout: 12000 }],
+      [guest, "PUT", `rooms/${roomId}/typing/${guest}`, { typing: false }],
+    ]);
+  });
 });

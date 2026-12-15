@@ -491,6 +491,82 @@ header {
   width: 42px;
   border-top: 1px solid #d7d2cb;
 }
+.activity {
+  align-self: center;
+  flex: none;
+  display: flex;
+  align-items: center;
+  max-width: 100%;
+  gap: 6px;
+  padding: 4px 12px 4px 6px;
+  border-radius: 18px;
+  font-size: 13px;
+  line-height: 20px;
+  background: #f2eef9;
+  color: #605077;
+}
+.activity[data-kind="join"] {
+  background: #def5ec;
+  color: #146452;
+}
+.activity:is([data-kind="redacted"], [data-kind="removed"]) {
+  background: #f4f1eb;
+  color: #655c54;
+}
+.activity bdi {
+  min-width: 0;
+  max-width: 14em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 700;
+}
+.activity .avatar {
+  width: 21px;
+  height: 21px;
+  flex: none;
+  object-fit: cover;
+  border: 0;
+  box-shadow: none;
+}
+.receipts {
+  display: flex;
+  align-items: center;
+  min-height: 24px;
+  padding: 1px 5px 1px 8px;
+  color: #605776;
+  border-radius: 16px;
+}
+.receipts:hover { background: #f1ebff; }
+.receipts .avatar {
+  width: 21px;
+  height: 21px;
+  object-fit: cover;
+  margin-left: -5px;
+  border: 1px solid white;
+  box-shadow: none;
+}
+.receipts small { margin-left: 3px; }
+.contact time {
+  margin-left: auto;
+  font-size: 12px;
+  white-space: nowrap;
+}
+#content .sharing {
+  display: grid;
+  gap: 10px;
+  padding-block: 6px;
+}
+#content .sharing label {
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+}
+#content .sharing input {
+  width: 17px;
+  height: 17px;
+  accent-color: #15705e;
+}
 .entry {
   display: flex;
   gap: 14px;
@@ -1848,7 +1924,10 @@ main {
   display: block;
 }
 .status span {
-  flex: none;
+  max-width: 60%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   color: #34685f;
 }
 #quote {

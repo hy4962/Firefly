@@ -327,11 +327,75 @@ export async function pin(r, user, id, enabled) {
 }
 const live = new Map(),
   hearts = new Map();
+// The lobby is resolved lazily, so its initial /sync may arrive before room().
+const signals = new Map();
+export function syncSignals(id, events) {
+  if (!signals.has(id)) signals.set(id, { reads: new Map(), main: new Map(), typing: [] });
+  const state = signals.get(id);
+  for (const { type, content } of events) {
+    if (type === "m.typing" && Array.isArray(content?.user_ids)) {
+      state.typing = content.user_ids;
+      state.expires = Date.now() + 30000;
+    }
+    if (type !== "m.receipt") continue;
+    for (const [event, receipts] of Object.entries(content ?? {})) {
+      // Public unthreaded and main-timeline receipts have independent cursors.
+      for (const [user, read] of Object.entries(receipts?.["m.read"] ?? {})) {
+        if (!read || user === station) continue;
+        if (read.thread_id !== undefined && read.thread_id !== "main") continue;
+        const cursors = read.thread_id === "main" ? state.main : state.reads;
+        const ts = Number.isSafeInteger(read.ts) ? read.ts : 0;
+        if (ts && ts < cursors.get(user)?.ts) continue;
+        cursors.set(user, { event, user, ts });
+      }
+    }
+  }
+}
+export function roomSignals(r, user) {
+  const state = signals.get(r.id);
+  const joined = (id) => Object.hasOwn(r.names, id);
+  if (!state || !user || !joined(user)) return { reads: [], typing: [] };
+  const order = new Map(r.events.map((m, i) => [m.id, i]));
+  const latest = new Map();
+  for (const cursors of [state.reads, state.main]) {
+    for (const read of cursors.values()) {
+      if (!joined(read.user) || !order.has(read.event)) continue;
+      const prior = latest.get(read.user);
+      if (!prior || order.get(read.event) > order.get(prior.event))
+        latest.set(read.user, read);
+    }
+  }
+  return {
+    reads: [...latest.values()],
+    typing: state.expires > Date.now()
+      ? state.typing.filter(id => id !== user && id !== station && joined(id)) : [],
+  };
+}
+export async function publishSignal(r, user, { event, typing }) {
+  if ((!isManaged(user) && user !== nativeUser) || !Object.hasOwn(r.names, user))
+    throw new Problem(403, "M_FORBIDDEN");
+  if (typeof typing === "boolean") {
+    await put(r.path + "/typing/" + encode(user),
+      typing ? { typing, timeout: 12000 } : { typing }, user);
+    return;
+  }
+  const index = r.events.findIndex(m => m.id === event);
+  if (index < 0) throw new Problem(400, "OLD_REPLY");
+  const previous = signals.get(r.id)?.reads.get(user)?.event;
+  if (previous && r.events.findIndex(m => m.id === previous) >= index) return;
+  await post(r.path + "/receipt/m.read/" + encode(event), {}, user);
+}
 export async function watchPresence() {
   let since;
   const filter = JSON.stringify({
     presence: { types: ["m.presence"] },
-    room: { rooms: [] },
+    room: {
+      rooms: [localId, process.env.LOBBY_ID].filter(Boolean),
+      timeline: { types: [], limit: 0 },
+      state: { types: [] },
+      account_data: { types: [] },
+      ephemeral: { types: ["m.receipt", "m.typing"] },
+    },
     account_data: { types: [] },
   });
   for (;;) {
@@ -343,6 +407,8 @@ export async function watchPresence() {
         ...(since ? { since } : {}),
       });
       since = data.next_batch;
+      for (const [id, room] of Object.entries(data.rooms?.join ?? {}))
+        syncSignals(id, room.ephemeral?.events ?? []);
       for (const { sender, content: c } of data.presence?.events || []) {
         if (c?.presence === "online")
           live.set(
@@ -407,6 +473,46 @@ export function members(r) {
   for (const [id, h] of hearts) if (Date.now() - h.at < 50000) ids.add(id);
   return [...ids].filter((id) => id !== station).map((id) => person(r, id));
 }
+const messageTypes = ["m.room.message", "m.sticker"];
+const timelineTypes = [...messageTypes, "m.room.redaction", "m.room.member", "m.room.topic",
+  "m.room.name", "m.room.pinned_events"];
+
+function activityOf(r, e, index, removed) {
+  const { type, sender, state_key: target, content, unsigned } = e;
+  const prev = unsigned?.prev_content;
+  let kind;
+  if (removed && messageTypes.includes(type)) {
+    kind = removed.sender === sender ? "redacted" : "removed";
+  } else if (removed || !content) return;
+  else if (type === "m.room.member" && target?.startsWith("@")) {
+    const from = prev?.membership;
+    const to = content.membership;
+    if (to === "join" && from !== "join") kind = "join";
+    else if (to === "join" && content.displayname !== prev.displayname) kind = "rename";
+    else if (to === "join" && content.avatar_url !== prev.avatar_url) kind = "avatar";
+    else if (to === "leave" && from === "join") kind = sender === target ? "leave" : "kick";
+    else if (to === "ban" && from !== "ban") kind = "ban";
+    else if (to === "leave" && from === "ban") kind = "unban";
+  } else if (target === "") {
+    if (type === "m.room.topic" && content.topic !== prev?.topic) kind = "topic";
+    if (type === "m.room.name" && content.name !== prev?.name) kind = "name";
+    if (type === "m.room.pinned_events" && Array.isArray(content.pinned)) {
+      const delta = content.pinned.length - (prev?.pinned?.length || 0);
+      kind = delta > 0 ? "pin" : delta < 0 ? "unpin" : "pins";
+    }
+  }
+  if (!kind) return;
+  const member = type === "m.room.member";
+  const who = person(r, member ? target : sender);
+  const profile = member && (content.membership === "join" ? content : prev);
+  return {
+    id: e.event_id, time: e.origin_server_ts, index, kind, sender: who.sender,
+    name: String(profile?.displayname || who.name).slice(0, 80),
+    avatar: mxc(profile?.avatar_url) || who.avatar,
+    ...(kind === "rename" && { previous: String(prev.displayname || "").slice(0, 80) }),
+  };
+}
+
 function normalize(r, e) {
   const c = e.content,
     sticker = e.type === "m.sticker";
@@ -460,8 +566,8 @@ function normalize(r, e) {
 async function refresh(r) {
   const data = await get(r.path + "/messages", {
     dir: "b",
-    limit: "100",
-    filter: JSON.stringify({ types: ["m.room.message", "m.sticker"] }),
+    limit: "150",
+    filter: JSON.stringify({ types: timelineTypes }),
   });
   if (Date.now() - r.namesAt > 60000) {
     r.names = (await get(r.path + "/joined_members")).joined;
@@ -482,13 +588,35 @@ async function refresh(r) {
     r.stateAt = Date.now();
     r.older = new Map();
   }
-  const events = [],
+  const events = [], activity = [],
     sources = new Map();
+  // Room v11 moved redacts into content. Only use the fallback for stripped
+  // events: a standalone redaction is not proof that the server accepted it.
+  const redactions = new Map();
+  for (const e of data.chunk) {
+    if (e.type !== "m.room.redaction") continue;
+    const id = e.content?.redacts ?? e.redacts;
+    if (typeof id === "string") {
+      redactions.set(id, e);
+      r.older.delete(id);
+    }
+  }
+  // Preserve Matrix stream order, including ties and federated clock skew.
   for (const e of data.chunk.reverse()) {
+    if (e.type === "m.room.redaction") continue;
+    const removed = e.unsigned?.redacted_because ||
+      (!Object.keys(e.content ?? {}).length && redactions.get(e.event_id));
+    if (!messageTypes.includes(e.type) || removed) {
+      const notice = activityOf(r, e, events.length, removed);
+      if (notice) activity.push(notice);
+      if (removed) r.older.delete(e.event_id);
+      continue;
+    }
     const rel = e.content?.["m.relates_to"];
     if (rel?.rel_type === "m.replace") {
       const old = events.find(
-        (m) => m.id === rel.event_id && m.sender === e.sender,
+        (m) => m.id === rel.event_id && m.sender === e.sender &&
+          sources.get(m.id)?.type === e.type,
       );
       if (old && e.content["m.new_content"]?.msgtype) {
         const edited = normalize(r, {
@@ -515,6 +643,7 @@ async function refresh(r) {
   }
   const pins = await Promise.all(
     (r.pinIds || []).map(async (id) => {
+      if (activity.some((a) => a.id === id)) return;
       if (sources.has(id)) return events.find((m) => m.id === id);
       if (!r.older.has(id))
         r.older.set(
@@ -523,14 +652,16 @@ async function refresh(r) {
         );
       const e = r.older.get(id);
       if (e && e.event_id === id) {
-        sources.set(id, e);
-        return normalize(r, e);
+        const line = normalize(r, e);
+        if (line) sources.set(id, e);
+        return line;
       }
     }),
   );
   r.pins = pins.filter(Boolean).reverse();
   r.sources = sources;
   r.events = events;
+  r.activity = activity;
   r.refreshed = Date.now();
 }
 export async function timeline(r) {

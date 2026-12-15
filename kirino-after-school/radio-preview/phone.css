@@ -1,7 +1,7 @@
 astro-dev-toolbar, .poster :is(.brand, #dock, #openPhone, .dots) { display: none; }
 body { background: #fffcf5 radial-gradient(#efd8bc 1.1px, transparent 1.3px) 0 0 / 16px 16px; }
 main {
-  grid-template-columns: clamp(420px, 39%, 700px) minmax(0, 1fr);
+  grid-template-columns: clamp(370px, 34%, 600px) minmax(0, 1fr);
   --ease: cubic-bezier(.21,.86,.26,1);
 }
 .poster {
@@ -23,7 +23,13 @@ main {
 .poster .twinkle { width: 8%; left: 3%; top: 27%; }
 .poster .mini { left: 8%; top: 23%; width: 4%; }
 .poster .sparkle { width: 8%; right: 3%; top: 10%; }
-.desk { padding: clamp(20px, 4.5dvh, 56px) clamp(24px, 3.6vw, 70px) clamp(24px, 4.5dvh, 56px) 0; }
+@media (min-width: 901px) {
+  .desk { padding: clamp(14px, 2.5dvh, 36px) clamp(20px, 2.5vw, 52px) clamp(18px, 2.8dvh, 40px) 0; gap: 12px; }
+  #history { gap: 12px; padding-block: 14px; }
+  .stack { gap: 4px; }
+  .bubble { padding: 7px 14px; }
+  .activity { margin-block: 1px; }
+}
 .desk nav button, .bubble { font-size: 16px; }
 .meta time, .bubble { letter-spacing: 0; }
 .tea-return { display: none; }

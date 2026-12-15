@@ -202,6 +202,9 @@ let room = "lobby",
   people = [],
   pins = [],
   events = [],
+  activity = [],
+  reads = [],
+  canSignal = false,
   topic = "",
   canPin = false;
 let ready = false,
@@ -401,7 +404,44 @@ function toggleSaved(m) {
   );
   showPhone();
 }
-function entry(m) {
+const activityLabels = {
+  redacted: "撤回了一条消息", removed: "的消息被移除了",
+  join: "加入了房间", leave: "离开了房间", kick: "被移出了房间",
+  ban: "被封禁了", unban: "已解除封禁", avatar: "更新了头像",
+  rename: "更新了昵称", name: "修改了房间名称", topic: "更新了房间话题",
+  pin: "置顶了消息", unpin: "取消了置顶", pins: "更新了置顶消息",
+};
+function activityRow(m) {
+  const row = el("div", "activity");
+  row.id = "msg" + m.id;
+  row.dataset.kind = m.kind;
+  row.title = `${m.sender} · ${clock(m.time)}`;
+  const name = el("bdi", "", nick(m));
+  row.append(avatar(m));
+  if (m.previous)
+    row.append(el("bdi", "", m.previous.split(" · ")[0]), "改名为", name);
+  else row.append(name, activityLabels[m.kind]);
+  return row;
+}
+function receiptRow(readers) {
+  const label = readers.map(nick).join("、") + " 已读至此";
+  const btn = button("", "receipts", () => {
+    const list = el("div");
+    list.id = "results";
+    for (const reader of readers) {
+      const row = memberRow(reader, () => profile(reader));
+      if (reader.ts) row.append(el("time", "", `${day(reader.ts)} ${clock(reader.ts)}`));
+      list.append(row);
+    }
+    openDialog(`${readers.length} 人已读至此`, list);
+  });
+  btn.title = label;
+  btn.setAttribute("aria-label", label);
+  btn.append(...readers.slice(0, 4).map(avatar));
+  btn.append(el("small", "", readers.length > 4 ? `${readers.length} 人已读` : "已读"));
+  return btn;
+}
+function entry(m, target, readers) {
   const mine = m.sender === me?.user;
   const article = el(
     "article",
@@ -436,16 +476,17 @@ function entry(m) {
   meta.append(label, badge, time, star, reply, more);
   stack.append(meta);
   if (m.reply) {
-    const target = lookup(m.reply);
+    const excerpt = target?.kind ? "原消息已撤回或移除" : summary(target);
     stack.append(
       button(
-        "↪ " + (target ? nick(target) + " · " : "") + summary(target),
+        "↪ " + (target ? nick(target) + " · " : "") + excerpt,
         "excerpt",
         () => (target ? jump(target) : toast("原消息已不在最近记录里。")),
       ),
     );
   }
   stack.append(bodyOf(m));
+  if (readers?.length) stack.append(receiptRow(readers));
   article.append(avatarBtn, stack);
   return article;
 }
@@ -458,14 +499,28 @@ function render(follow) {
   const y = first?.getBoundingClientRect().top;
   let prev;
   const nodes = [];
-  for (const m of events) {
+  const timeline = events.slice();
+  for (const a of activity.toReversed()) {
+    if (Object.hasOwn(activityLabels, a.kind)) timeline.splice(a.index, 0, a);
+  }
+  const byId = new Map([...pins, ...timeline].map((m) => [m.id, m]));
+  const readers = new Map();
+  for (const { event, user, ts } of reads) {
+    const p = member(user);
+    if (!p || user === me?.user || user === byId.get(event)?.sender) continue;
+    if (!readers.has(event)) readers.set(event, []);
+    readers.get(event).push({ ...p, ts });
+  }
+  for (const m of timeline) {
     if (!prev || day(prev.time) !== day(m.time))
       nodes.push(el("div", "date", day(m.time)));
     prev = m;
-    const stamp = JSON.stringify([m, me?.user, lookup(m.reply)?.body]);
+    const target = byId.get(m.reply);
+    const seen = readers.get(m.id);
+    const stamp = JSON.stringify([m, me?.user, target?.kind, target?.body, target?.name, seen]);
     let row = $("msg" + m.id);
     if (row?.stamp !== stamp) {
-      row = entry(m);
+      row = m.kind ? activityRow(m) : entry(m, target, seen);
       row.stamp = stamp;
     }
     nodes.push(row);
@@ -477,6 +532,7 @@ function render(follow) {
     historyBox.scrollTop += $(first.id).getBoundingClientRect().top - y;
 }
 historyBox.onscroll = () => {
+  scheduleRead();
   if (atEnd()) unread = 0;
   $("latest").hidden = atEnd();
   $("latest").textContent = unread ? `${unread} 条新消息 ↓` : "回到底部 ↓";
@@ -996,6 +1052,7 @@ $("at").onclick = () => {
 };
 input.oninput = () => {
   draft().text = input.value;
+  updateTyping();
   resize();
   suggestions();
 };
@@ -1214,6 +1271,8 @@ function clearDrafts() {
   resize();
 }
 function accountChanged(next) {
+  stopTyping();
+  reads = [];
   if (account && next?.objectId !== account.objectId) clearDrafts();
   account = next;
   pause();
@@ -1232,9 +1291,84 @@ function logoutWaline() {
   setWalineUser(null);
   toast("已退出茶室和博客评论");
 }
+// Sharing is opt-in on this browser, independently for each identity and room.
+const signalKey = (kind) => `${key}:${me?.user}:${room}:${kind}`;
+function sharing(kind) {
+  try {
+    return !!me && localStorage.getItem(signalKey(kind)) === "1";
+  } catch {
+    return false;
+  }
+}
+function sharingOptions() {
+  const box = el("div", "sharing");
+  box.append(el("small", "", `${rooms[room]} · 向房间成员公开`));
+  for (const [kind, text] of [["read", "已读位置"], ["typing", "正在输入"]]) {
+    const label = el("label", "", text);
+    const check = el("input");
+    check.type = "checkbox";
+    check.checked = sharing(kind);
+    check.onchange = () => {
+      try {
+        localStorage.setItem(signalKey(kind), check.checked ? "1" : "0");
+      } catch {
+        check.checked = sharing(kind);
+        toast("浏览器无法保存设置");
+      }
+      if (kind === "typing" && !check.checked) stopTyping();
+    };
+    label.prepend(check);
+    box.append(label);
+  }
+  return box;
+}
+let readTimer, typingTimer, typingAt = 0;
+const sentReads = new Map();
+function chatVisible() {
+  return !preview && canSignal && ready && me && !document.hidden && document.hasFocus() &&
+    !dialog.open && !sheet.open && !historyBox.closest("[inert]") &&
+    $("picker").hidden && $("suggestions").hidden;
+}
+function scheduleRead() {
+  clearTimeout(readTimer);
+  if (!chatVisible() || !sharing("read")) return;
+  const last = events.at(-1);
+  const id = signalKey("read");
+  if (!last || sentReads.get(id) === last.id) return;
+  readTimer = setTimeout(async () => {
+    if (!chatVisible() || id !== signalKey("read") || !sharing("read") ||
+        last.id !== events.at(-1)?.id || !atEnd()) return;
+    const row = $("msg" + last.id)?.getBoundingClientRect();
+    const box = historyBox.getBoundingClientRect();
+    if (!row || row.bottom > box.bottom + 1 || row.bottom <= box.top) return;
+    try {
+      await request("/signal?room=" + room, { event: last.id, user: me.user });
+      sentReads.set(id, last.id);
+    } catch { /* A later poll retries transient failures. */ }
+  }, 900);
+}
+function stopTyping() {
+  clearTimeout(typingTimer);
+  if (!typingAt) return;
+  typingAt = 0;
+  if (me) request("/signal?room=" + room, { typing: false, user: me.user }).catch(() => {});
+}
+function updateTyping() {
+  if (!input.value.trim() || !chatVisible() || !sharing("typing")) return stopTyping();
+  if (Date.now() - typingAt > 7000) {
+    typingAt = Date.now();
+    request("/signal?room=" + room, { typing: true, user: me.user }).catch(() => {});
+  }
+  clearTimeout(typingTimer);
+  typingTimer = setTimeout(stopTyping, 4500);
+}
+input.addEventListener("blur", stopTyping);
+window.addEventListener("blur", stopTyping);
+window.addEventListener("focus", scheduleRead);
+dialog.addEventListener("close", scheduleRead);
 function settings() {
   if (busy) return;
-  if (audition) return toast("本地试听身份，不会连接正式茶室");
+  if (audition) return openDialog("本地试听", sharingOptions(), el("small", "", "不会连接正式茶室"));
   const note = el(
     "p",
     "",
@@ -1251,6 +1385,7 @@ function settings() {
         : el("strong", "", account.display_name),
       el("small", "", "Waline · 与博客评论共用账号"),
       note,
+      ...(me ? [sharingOptions()] : []),
       ...(person
         ? [el("small", "address", me.user), copyButton("复制 Matrix ID", me.user)]
         : [button("重新同步", "pill", () => accountChanged(account))]),
@@ -1263,6 +1398,7 @@ function settings() {
     openDialog(
       "我的茶会通行证",
       note,
+      sharingOptions(),
       memberRow({ name: me.name, sender: me.user }, () =>
         profile({ name: me.name, sender: me.user }),
       ),
@@ -1382,6 +1518,7 @@ async function mutate(action, params) {
 }
 function send() {
   if (busy || !ready) return;
+  stopTyping();
   if (!me) {
     settings();
     return;
@@ -1432,10 +1569,13 @@ function nav() {
 }
 function changeRoom(key) {
   if (key === room || busy) return;
+  stopTyping();
   pause();
   room = key;
   ready = false;
   events = [];
+  activity = [];
+  reads = [];
   people = [];
   pins = [];
   topic = revision = "";
@@ -1457,6 +1597,7 @@ function roster() {
     : topic || "放学了，来聊聊今天的事吧！";
   showPhone();
 }
+let typingText = "";
 async function load() {
   pause();
   if ((audition ? !studio : document.hidden) || busy) return;
@@ -1474,9 +1615,17 @@ async function load() {
         follow = !ready || atEnd();
       const changed =
         JSON.stringify(events) !== JSON.stringify(data.events) ||
+        JSON.stringify(activity) !== JSON.stringify(data.activity ?? []) ||
+        JSON.stringify(reads) !== JSON.stringify(data.reads ?? []) ||
+        JSON.stringify(pins) !== JSON.stringify(data.pins) ||
         me?.user !== data.me?.user ||
         !ready;
-      ({ events, people, pins, topic, me, revision, canPin } = data);
+      ({ events, activity = [], reads = [], canSignal = false, people, pins, topic, me, revision, canPin } = data);
+      const names = (data.typing ?? []).map(member).filter(Boolean).map(nick);
+      typingText = names.length
+        ? `${names.slice(0, 2).join("、")}${names.length > 2 ? "等" : ""}正在输入…` : "";
+      if (draft().quote && activity.some((a) => a.id === draft().quote.id))
+        draft().quote = null;
       if (last && events.at(-1)?.id !== last.id) {
         const i = events.findIndex((m) => m.id === last.id);
         if (i >= 0) {
@@ -1495,13 +1644,14 @@ async function load() {
       roster();
       composeBar();
     }
-    $("sync").textContent = audition
+    scheduleRead();
+    $("sync").textContent = typingText || (audition
       ? "茶室 · 本地预览"
       : preview
         ? "本地只读预览"
         : room === "lobby"
           ? "● Matrix 互联中"
-          : "● 已连接";
+          : "● 已连接");
     if (me && !me.waline && !preview && Date.now() - lastBeat > 18000) {
       lastBeat = Date.now();
       request("/heartbeat?room=" + room, {}).catch(() => {
