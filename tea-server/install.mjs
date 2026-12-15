@@ -1,3 +1,4 @@
+import { numericNamespace } from "./numbers.mjs";
 // One-shot Docker job. Mount Synapse's data directory here only, never in the web service.
 import {
   readFileSync,
@@ -44,6 +45,7 @@ if (process.argv[2] === "rollback") {
     rate_limited: true,
     namespaces: {
       users: [
+        { exclusive: true, regex: numericNamespace },
         {
           exclusive: true,
           regex: "^@chiba_(station|[0-9a-f]{24}):matrix\\.0dm\\.cn$",

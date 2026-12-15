@@ -15,9 +15,11 @@ test("Waline verifies identity, keeps Matrix IDs stable and syncs avatars", asyn
   });
   t.mock.method(fs, "mkdirSync", (dir) => assert.equal(dir, "/state/waline/"));
   t.mock.method(fs, "readFileSync", (file, ...args) => {
+    if (file === "/state/private/owner-email.sha256")
+      return createHash("sha256").update("owner@example.invalid").digest("hex");
     if (file === "/run/chiba-as.yaml") return '{"as_token":"fixture"}';
     if (file === "/state/private/bridge-token") return "fixture";
-    if (!String(file).startsWith("/state/waline/")) return read(file, ...args);
+    if (file !== "/state/next-short-matrix-id" && !String(file).startsWith("/state/waline/")) return read(file, ...args);
     if (!files.has(file)) throw Object.assign(Error(), { code: "ENOENT" });
     return files.get(file);
   });
@@ -46,7 +48,11 @@ test("Waline verifies identity, keeps Matrix IDs stable and syncs avatars", asyn
       assert.equal(options.headers, undefined);
       return new Response(Buffer.from("RIFF0000WEBP"));
     }
-    if (endpoint.pathname.endsWith("/register")) registrations++;
+    if (endpoint.pathname.endsWith("/register")) {
+      registrations++;
+      const { username } = JSON.parse(options.body);
+      return Response.json({ user_id: "@" + username + ":matrix.0dm.cn" });
+    }
     else if (endpoint.pathname.endsWith("/upload"))
       return Response.json({ content_uri: "mxc://example.org/photo" });
     else if (endpoint.pathname.includes("/profile/"))
@@ -59,6 +65,7 @@ test("Waline verifies identity, keeps Matrix IDs stable and syncs avatars", asyn
   const [a, b] = await Promise.all([signIn(), signIn()]);
   assert.equal(registrations, 1);
   assert.equal(a.user, b.user);
+  assert.equal(a.user, "@0dm01:matrix.0dm.cn");
   assert.equal(a.avatar, "mxc://example.org/photo");
   assert.equal(isProfileAvatar(a.avatar), true);
   assert.equal(isProfileAvatar("mxc://example.org/unrelated"), false);
@@ -76,6 +83,20 @@ test("Waline verifies identity, keeps Matrix IDs stable and syncs avatars", asyn
     [...files.values()].join(""),
     /fixture-user|private@|githubusercontent/,
   );
+  account.objectId = 1;
+  account.type = "administrator";
+  assert.equal((await signIn()).legacyUser, undefined);
+  const { createHash } = await import("node:crypto");
+  const path = "/state/waline/" + createHash("sha256").update("1").digest("hex");
+  const current = "@chiba_0c23ffa9c992a2529056f530:matrix.0dm.cn";
+  files.set(path, JSON.stringify({ ...JSON.parse(files.get(path)), user: current }));
+  assert.equal((await signIn()).legacyUser, undefined);
+  account.email = "Owner@example.invalid";
+  const linked = await signIn();
+  assert.equal(linked.user, current);
+  assert.equal(linked.legacyUser, "@heyuan:matrix.0dm.cn");
+  account.type = "guest";
+  assert.equal((await signIn()).legacyUser, undefined);
   account = {};
   await assert.rejects(signIn(), /WALINE_EXPIRED/);
   await assert.rejects(

@@ -173,7 +173,7 @@ async function handle(req, res) {
       throw new Problem(400, "INVALID_NAME");
     limit("signup:" + ip, 6, 3600000);
     limit("signup", 40, 3600000);
-    const user = await register("chiba_" + id(12), name);
+    const user = await register(name);
     const record = { user, name, exp: Date.now() + expires * 1000 };
     const secret = id(32);
     writeFileSync(filename(secret), JSON.stringify(record), {

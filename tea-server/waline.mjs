@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from "node:crypto";
+import { createHash } from "node:crypto";
 import {
   mkdirSync,
   readdirSync,
@@ -16,6 +16,15 @@ import {
 } from "./matrix.mjs";
 
 const hash = (s) => createHash("sha256").update(s).digest("hex");
+function ownerEmailMatches(email) {
+  if (typeof email !== "string" || !email.trim()) return false;
+  try {
+    return hash(email.trim().toLowerCase()) ===
+      readFileSync("/state/private/owner-email.sha256", "utf8").trim();
+  } catch {
+    return false;
+  }
+}
 const pending = new Map();
 const verified = new Map();
 const dir = "/state/waline/";
@@ -97,7 +106,7 @@ async function bind(file, account, onRegister) {
   if (!name) throw new Problem(400, "INVALID_NAME");
   if (!old.user) {
     onRegister();
-    old.user = await register("chiba_" + randomBytes(12).toString("hex"), name);
+    old.user = await register(name);
     old.name = name;
     writeFileSync(file, JSON.stringify(old), { mode: 0o600, flag: "wx" });
   }
@@ -126,7 +135,17 @@ async function bind(file, account, onRegister) {
     if (next.avatar) profileAvatars?.set(file, next.avatar);
     else profileAvatars?.delete(file);
   }
-  return { user: old.user, name, avatar: next.avatar, waline: true };
+  // Private history link only. Never use the legacy ID for Matrix requests.
+  const identity = { user: old.user, name, avatar: next.avatar, waline: true };
+  if (
+    account.objectId === 1 &&
+    account.type === "administrator" &&
+    ownerEmailMatches(account.email) &&
+    old.user === "@chiba_0c23ffa9c992a2529056f530:matrix.0dm.cn"
+  ) {
+    identity.legacyUser = "@heyuan:matrix.0dm.cn";
+  }
+  return identity;
 }
 
 export async function authenticate(header, refresh, onRegister) {

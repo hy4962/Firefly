@@ -1,3 +1,4 @@
+import { reserve, isManaged } from "./numbers.mjs";
 import { pack } from "./pack.mjs";
 import { compose, mxc, relay, fragments, imageType } from "./content.mjs";
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
@@ -51,20 +52,26 @@ const put = (path, body, user) => matrix("PUT", path, user, body);
 const directory = (alias) => get("directory/room/" + encode(alias));
 const profile = (user, displayname) =>
   put("profile/" + encode(user) + "/displayname", { displayname }, user);
-export async function register(name, nickname) {
-  const user = "@" + name + ":" + domain;
-  if (!/^chiba_[0-9a-f]{24}$/.test(name)) throw Error("INVALID_GUEST");
-  await post(
-    "register",
-    {
-      type: "m.login.application_service",
-      username: name,
-      inhibit_login: true,
-    },
-    null,
-  );
-  await profile(user, nickname + " · 折腾进行时");
-  return user;
+export async function register(nickname) {
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const name = reserve();
+    const user = "@" + name + ":" + domain;
+    let result;
+    try {
+      result = await post("register", {
+        type: "m.login.application_service",
+        username: name,
+        inhibit_login: true,
+      }, null);
+    } catch (err) {
+      if (err.message === "M_USER_IN_USE") continue;
+      throw err;
+    }
+    if (result.user_id !== user) throw new Problem(502, "REGISTRATION_MISMATCH");
+    await profile(user, nickname + " · 折腾进行时");
+    return user;
+  }
+  throw new Problem(503, "NUMBER_CONFLICT");
 }
 export async function updateProfile(user, name, avatar, old) {
   if (name !== old.name) await profile(user, name + " · 折腾进行时");
@@ -132,7 +139,7 @@ export async function room(key) {
   return rooms.get(key);
 }
 async function enter(r, user) {
-  if (!/^@chiba_[0-9a-f]{24}:matrix\.0dm\.cn$/.test(user))
+  if (!isManaged(user))
     throw new Problem(403, "INVALID_GUEST");
   if (r.members.has(user)) return;
   const join = () => post("join/" + encode(r.id), {}, user);
@@ -380,7 +387,7 @@ export function heartbeat(me, leave = false) {
 function person(r, sender) {
   const m = r.names[sender];
   const local = sender.endsWith(":" + domain);
-  const guest = local && sender.startsWith("@chiba_");
+  const guest = local && isManaged(sender);
   const online = guest
     ? Date.now() - hearts.get(sender)?.at < 50000
     : Date.now() - live.get(sender) < 300000;
