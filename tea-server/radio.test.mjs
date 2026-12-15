@@ -3,10 +3,51 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { station, search } from "./radio.mjs";
+import { station, search, parseLyrics, lyrics } from "./radio.mjs";
 import { safeTrack } from "./catalog.mjs";
 
 const a = { user: "@a", name: "A" }, b = { user: "@b", name: "B" };
+test("lyrics handle offsets, repeated stamps, translations and cache", async t => {
+  assert.deepEqual(parseLyrics("[offset:100]\n[00:02.10][00:01.1]A\n[ar:test]\n[00:59.123]  "),
+    [{ at: 1, words: "A" }, { at: 2, words: "A" }]);
+  const fetch = t.mock.method(globalThis, "fetch", async () => Response.json({
+    lrc: { lyric: "[00:04]A" }, tlyric: { lyric: "[00:04.00]B" },
+  }));
+  await assert.rejects(lyrics("invalid"), /BAD_TRACK/);
+  assert.equal((await lyrics("123"))[0].translation, "B");
+  await lyrics("123");
+  assert.equal(fetch.mock.callCount(), 1);
+});
+
+test("only played requests count, even after restart or with identical names", async t => {
+  const { radio, tick, open } = setup(t);
+  const add = (me, id) => radio.change(me, { action: "add", id, txn: String(id) }, () => {});
+  await add(a, 4);
+  await add(a, 1);
+  await add({ ...b, name: a.name }, 2);
+  await radio.change(a, { action: "remove", entry: "4", txn: "cancel" });
+  await radio.change(b, { action: "share", id: 1, txn: "share" }, () => {});
+  assert.equal(radio.book().total, 0);
+  tick(90000);
+  assert.equal(radio.book().total, 2);
+  const book = open().book(a.user);
+  assert.equal(book.people.length, 2);
+  assert.equal(book.mine, 1);
+  assert.equal(book.songs.length, 2);
+  assert.equal(open("lobby").book().total, 0);
+});
+
+test("favorites survive restart, stay private and never publish", async t => {
+  const { radio, open } = setup(t);
+  for (const txn of ["1", "2"]) await radio.change(a, { action: "like", id: 0, txn });
+  assert.equal(open().book(a.user).likes.length, 1);
+  assert.equal(radio.snapshot(a.user).favorite, true);
+  assert.deepEqual(radio.book(b.user).likes, []);
+  assert.deepEqual(radio.book().likes, []);
+  await radio.change(a, { action: "unlike", id: 0, txn: "3" });
+  assert.equal(open().snapshot(a.user).favorite, false);
+  assert.equal(radio.book().total, 0);
+});
 function setup(t) {
   const dir = mkdtempSync(join(tmpdir(), "tea-radio-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));

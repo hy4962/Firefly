@@ -3,6 +3,7 @@ import { compose, fragments } from "../../tea-server/content.mjs";
 import { pack } from "../../tea-server/pack.mjs";
 import Phone from "./Phone.svelte";
 import { tracks } from "./music.js";
+import { mixtape } from "../../tea-server/catalog.mjs";
 import "./radio.css";
 import "./phone.css";
 
@@ -55,23 +56,35 @@ export function createStudio({ toast, chat }) {
     setSound: phone.setSound,
     async request(key, path, body) {
       const events = logs[key];
-      if (path.startsWith("/radio?") || path.startsWith("/listen?")) {
+      if (path.startsWith("/lyrics?")) return { lines: [] };
+      if (path.startsWith("/radio?") || path.startsWith("/listen?") || path.startsWith("/book?")) {
         if (!demos.has(key)) demos.set(key, { current: { ...tracks[0], by: "桐乃" },
-          queue: [], history: [], started: Date.now(), votes: 0, needed: 1, listeners: 0 });
+          queue: [], history: [], likes: [], plays: [], started: Date.now(), votes: 0, needed: 1, listeners: 0 });
         const s = demos.get(key);
+        if (path.startsWith("/book?")) {
+          const total = s.plays.length;
+          return structuredClone({ likes: s.likes, total, mine: total,
+            people: total ? [{ by: "我", count: total, last: s.plays[0].title }] : [],
+            songs: [...new Map(s.plays.map(t => [t.id, { ...t, count: s.plays.filter(p => p.id === t.id).length }])).values()] });
+        }
+        const track = [...tracks, ...mixtape].find(t => t.id === body?.id);
+        if (body?.action === "like" || body?.action === "unlike") {
+          s.likes = s.likes.filter(t => t.id !== body.id);
+          if (body.action === "like") s.likes.unshift(track);
+        }
         if (path.startsWith("/listen?")) s.listeners = Number(body.enabled);
         if (body?.action === "add" || body?.action === "share") {
-          const track = tracks[body.id];
           if (body.action === "add") s.queue.push({ ...track, by: "我", user: me.user, entry: body.txn });
           events.push(song(5, track, body.note, 0));
         }
         if (body?.action === "remove") s.queue = s.queue.filter(t => t.entry !== body.entry);
         if (body?.action === "vote" || Date.now() >= s.started + s.current.seconds * 1000) {
           s.history = [s.current, ...s.history.filter(t => t.id !== s.current.id)];
-          s.current = s.queue.shift() ?? { ...tracks[(s.current.id + 1) % tracks.length], by: "茶会轮播" };
+          s.current = s.queue.shift() ?? { ...tracks[(tracks.findIndex(t => t.id === s.current.id) + 1) % tracks.length], by: "茶会轮播" };
+          if (s.current.user) s.plays.unshift(s.current);
           s.started = Date.now();
         }
-        return structuredClone({ ...s, now: Date.now() });
+        return structuredClone({ ...s, favorite: s.likes.some(t => t.id === s.current.id), now: Date.now() });
       }
       if (path.startsWith("/events?")) {
         return {

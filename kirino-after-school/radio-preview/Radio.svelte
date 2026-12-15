@@ -1,12 +1,15 @@
 <script>
   import { onMount, tick } from "svelte";
   import {
-    AudioLines, Check, Dices, Headphones, Heart, History,
-    ListMusic, Mail, MessageCircleHeart, Music2, Play, Plus, Search,
+    AudioLines, Check, Dices, Headphones, Heart,
+    Mail, MessageCircleHeart, Music2, Play, Plus, Search,
     SkipForward, Volume2, VolumeX, X,
   } from "lucide-svelte";
   import { player, tracks } from "./music.js";
+  import { mixtape } from "../../tea-server/catalog.mjs";
+  import Lyrics from "./Lyrics.svelte";
 
+  export let visible;
   export let chat, room, user;
   export let toast;
   export let openRadio;
@@ -14,12 +17,14 @@
   export let widget;
   const audio = player();
   const clock = t => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`;
-  const tabs = ["待播", "点歌", "最近"];
+  const tabs = ["待播", "点歌", "歌词", "歌单", "榜单"];
   let mini, slip, results, search, noteField;
-  let tab = 0, query = "", note = "", selected;
+  let tab = 2, query = "", note = "", selected;
   let current = { ...tracks[0], title: "连接点歌台…", by: "茶会轮播" };
   let queue = [], remote = [], searching = false, searchError = "";
-  let history = [], liked = [], listening = false, running = false, loading = false;
+  let history = [], favorite = false, listening = false, running = false, loading = false;
+  let book, bookError = false, bookSerial = 0, shelf = 0, chart = 0;
+  $: if (visible && (tab >= 3 || tab === 1)) fetchBook(room, user, started, tab);
   let elapsed = 0, volume = 0.42, lastVolume = volume, voted = false;
   let started, anchor, votes = 0, needed = 1, listeners = 0, pending = false;
   let channel, identity, pollTimer, searchTimer, lastBeat = 0, generation = 0, serial = 0;
@@ -34,8 +39,8 @@
     .filter(t => `${t.title} ${t.artist}`.toLowerCase().includes(query.trim().toLowerCase()))
     .concat(remote)
     .sort((a, b) => Number(unavailable(a, current, queue)) - Number(unavailable(b, current, queue)));
-  $: list = tab === 0 ? queue : tab === 1 ? matches : history;
-  $: favorite = liked.includes(current.id);
+  $: list = tab === 0 ? queue : tab === 1 ? matches : tab === 4 ? book?.songs ?? []
+    : [mixtape, book?.likes ?? [], history, tracks][shelf];
   $: if (widget && mini) widget.append(mini);
 
   onMount(() => {
@@ -55,6 +60,21 @@
     };
   });
 
+  async function fetchBook(key, who) {
+    const n = ++bookSerial;
+    bookError = false;
+    try {
+      const data = await chat.request("/book?room=" + key);
+      if (n === bookSerial && key === room && who === user) book = data;
+    } catch {
+      if (n === bookSerial) bookError = true;
+    }
+  }
+  async function like(track, remove) {
+    if (!await change(remove ? "unlike" : "like", { id: track.id })) return;
+    announce(remove ? "已移出喜欢" : "已收入「我喜欢」");
+    fetchBook(room, user);
+  }
   function find(q) {
     clearTimeout(searchTimer);
     remote = [];
@@ -73,6 +93,9 @@
     }, 450);
   }
   function connect(key, who) {
+    bookSerial++;
+    book = undefined;
+    favorite = false;
     if (channel && channel !== key) {
       if (listening && !chat.readonly) chat.request("/listen?room=" + channel, { tab: session, enabled: false }).catch(() => {});
       slip?.close();
@@ -113,20 +136,26 @@
   function sync(data, lag = 0) {
     const changed = started !== data.started || current.id !== data.current.id;
     ({ started, current, queue, history, votes, needed, voted, listeners } = data);
+    favorite = !!data.favorite;
     anchor = performance.now() - (data.now - started + lag);
     elapsed = position();
-    if (listening && (changed || (running && Math.abs(audio.elapsed() - elapsed) > 1.5))) start();
+    if (listening && changed) start();
+    else if (running && Math.abs(audio.elapsed() - elapsed) > 1.5) {
+      if (typeof current.id === "string") audio.align(elapsed);
+      else start();
+    }
   }
   async function change(action, fields) {
     if (!user) { chat.settings(); return false; }
     if (pending || !started) return false;
     const key = channel;
+    const who = user;
     pending = true;
     try {
       const data = await chat.request("/radio?room=" + key, {
         action, ...fields, txn: crypto.randomUUID(), publicLobby: key === "lobby",
       });
-      if (key !== channel) return false;
+      if (key !== channel || who !== user) return false;
       sync(data);
       if (action === "add" || action === "share") chat.refresh();
       return true;
@@ -153,7 +182,7 @@
     if (track) {
       if (current.id === track.id) {
         announce("正在放送 · " + track.title);
-        switchTab(0);
+        switchTab(2);
       } else {
         query = track.title;
         switchTab(1);
@@ -257,7 +286,7 @@
           <img src={current.cover} alt=""/>
           <div><b>{current.title}</b><span>{current.artist}</span></div>
           <button title={favorite ? "取消喜欢" : "喜欢这首歌"} aria-label={favorite ? "取消喜欢" : "喜欢这首歌"} aria-pressed={favorite}
-            on:click={() => liked = favorite ? liked.filter(id => id !== current.id) : [...liked, current.id]}>
+            disabled={pending || !started} on:click={() => like(current, favorite)}>
             <Heart size={21} fill={favorite ? "#ff78a0" : "none"}/>
           </button>
         </div>
@@ -298,10 +327,9 @@
   </div>
   <div class="fm-book">
     <div class="fm-tabs">
-      {#each tabs as name, i}
+      {#each [2, 1, 0, 3, 4] as i}
         <button aria-pressed={tab === i} on:click={() => switchTab(i)}>
-          {#if i === 0}<ListMusic size={18}/>{:else if i === 1}<Search size={17}/>{:else}<History size={17}/>{/if}
-          {name}{#if i === 0}<b>{queue.length}</b>{/if}
+          {tabs[i]}{#if i === 0 && queue.length}<b>{queue.length}</b>{/if}
         </button>
       {/each}
     </div>
@@ -311,15 +339,45 @@
         <button title="随机抽一首" aria-label="随机抽一首" on:click={random}><Dices size={21}/></button>
       </div>
     {/if}
-    {#key tab}
+    {#if tab >= 3}
+      <div class="fm-shelves">
+        {#each tab === 3 ? ["放学路上","我喜欢","最近","原声"] : ["点歌人","热门歌曲"] as label, i}
+          <button aria-pressed={(tab === 3 ? shelf : chart) === i}
+            on:click={() => { if (tab === 3) shelf = i; else chart = i; }}>{label}</button>
+        {/each}
+      </div>
+    {/if}
+    {#key `${tab}:${shelf}:${chart}`}
     <div class="fm-results" bind:this={results}>
+      {#if tab === 2}
+        <Lyrics {chat} id={current.id} {elapsed} {visible}/>
+      {:else if (tab === 4 || (tab === 3 && shelf === 1)) && (bookError || !book)}
+        {#if bookError}<button class="fm-request" on:click={() => fetchBook(room, user)}>重新加载</button>
+        {:else}<p>读取中…</p>{/if}
+      {:else if tab === 4 && !book.total}
+        <p>还没有点播上榜，来做第一位 DJ 吧。</p>
+      {:else if tab === 4 && chart === 0}
+        <p class="fm-summary">本房间最近 {book.total} 次点播 · 我点了 {book.mine} 首</p>
+        {#each book.people as person, i}
+          <div class="fm-row">
+            <strong>{String(i + 1).padStart(2, "0")}</strong>
+            <div class="fm-track"><b>{person.by}</b><span>最近点了《{person.last}》</span></div>
+            <small>{person.count} 首</small>
+          </div>
+        {/each}
+      {:else}
       {#each list as track, i (track.id)}
         <div class="fm-row">
-          {#if tab === 0}<strong>{String(i + 1).padStart(2,"0")}</strong>{/if}
+          {#if tab === 0 || tab === 4}<strong>{String(i + 1).padStart(2,"0")}</strong>{/if}
           <img src={track.cover} alt=""/>
           <button class="fm-track" title="写点歌券" on:click={() => write(track)}>
-            <b>{track.title}</b><span>{track.artist}</span>
+            <b>{track.title}</b><span>{tab === 4 ? `${track.count} 次 · ` : ""}{track.artist}</span>
           </button>
+          {#if tab !== 0}
+            {@const saved = book?.likes.some(t => t.id === track.id) || (track.id === current.id && favorite)}
+            <button class="fm-remove" title={saved ? "取消喜欢" : "加入喜欢"} aria-label={(saved ? "取消喜欢 " : "喜欢 ") + track.title}
+              disabled={pending} on:click={() => like(track, saved)}><Heart size={16} fill={saved ? "#ff78a0" : "none"}/></button>
+          {/if}
           {#if tab === 0}
             {#if track.user === user}
               <button class="fm-remove" title="取消我的点歌" aria-label={"取消点歌 " + track.title} on:click={() => change("remove", { entry: track.entry })}><X size={18}/></button>
@@ -333,11 +391,12 @@
           {/if}
         </div>
       {:else}
-        <p>{tab === 0 ? "还没人排队，下一首你来点？" : tab === 1 ? searching ? "正在搜歌…" : searchError || "没有找到这首歌" : "播完的歌会留在这里"}</p>
+        <p>{tab === 0 ? "还没人排队，下一首你来点？" : tab === 1 ? searching ? "正在搜歌…" : searchError || "没有找到这首歌" : shelf === 1 ? "还没有喜欢的歌" : "播完的歌会留在这里"}</p>
       {/each}
+      {/if}
     </div>
     {/key}
-    {#if tab !== 1}
+    {#if tab === 0}
       <button class="fm-request" on:click={() => { query = ""; switchTab(1); }}><Music2 size={17} strokeWidth={2.6}/>我要点歌</button>
     {/if}
   </div>

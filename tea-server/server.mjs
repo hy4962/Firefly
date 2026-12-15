@@ -21,7 +21,7 @@ import {
 } from "./matrix.mjs";
 
 import { imageType } from "./content.mjs";
-import { station, search } from "./radio.mjs";
+import { station, search, lyrics } from "./radio.mjs";
 const radios = new Map();
 import { authenticate, isProfileAvatar } from "./waline.mjs";
 const origins = new Set(["https://www.0dm.cn", "https://0dm.cn"]);
@@ -145,7 +145,7 @@ async function handle(req, res) {
     const guest = me;
     me = await authenticate(
       req.headers.authorization,
-      !["GET /events", "POST /heartbeat", "GET /radio", "GET /songs", "POST /listen"].includes(route),
+      !["GET /events", "POST /heartbeat", "GET /radio", "GET /songs", "GET /lyrics", "GET /book", "POST /listen"].includes(route),
       () => {
         limit("waline:" + ip, 12, 3600000);
         limit("waline", 80, 3600000);
@@ -161,6 +161,11 @@ async function handle(req, res) {
       heartbeat(me);
       return me;
     }
+  }
+  if (route === "GET /lyrics") {
+    limit("lyrics:" + ip, 40, 60000);
+    limit("lyrics", 240, 60000);
+    return { lines: await lyrics(url.searchParams.get("id")) };
   }
   if (route === "GET /songs") {
     limit("songs:" + ip, 40, 60000);
@@ -203,6 +208,7 @@ async function handle(req, res) {
     ![
       "GET /events",
       "GET /radio",
+      "GET /book",
       "POST /radio",
       "POST /listen",
       "GET /source",
@@ -218,9 +224,10 @@ async function handle(req, res) {
   if (!["local", "lobby"].includes(which))
     throw new Problem(400, "INVALID_ROOM");
   const r = await room(which);
-  if (["GET /radio", "POST /radio", "POST /listen"].includes(route)) {
+  if (["GET /radio", "GET /book", "POST /radio", "POST /listen"].includes(route)) {
     if (!radios.has(which)) radios.set(which, station(`/state/radio-${which}.json`));
     const radio = radios.get(which);
+    if (route === "GET /book") return radio.book(me?.user);
     if (route === "GET /radio") return radio.snapshot(me?.user);
     const data = await parse(req);
     if (route === "POST /listen") {

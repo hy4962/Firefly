@@ -49,6 +49,9 @@ export function player() {
   }
   return {
     stop,
+    align(seconds) {
+      if (!stream.seeking && stream.readyState >= 1) stream.currentTime = seconds;
+    },
     async play(track, volume, ended, position, failed) {
       stop();
       const token = version;

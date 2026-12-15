@@ -233,6 +233,7 @@ const media = (uri) =>
   audition ? uri : api + "/media?uri=" + encodeURIComponent(uri);
 const errors = {
   BAD_TRACK: "这首歌没有可用的公开音源，换一首试试吧。",
+  LIBRARY_FULL: "喜欢的歌已满 100 首，先移除一首吧。",
   CHANGED_TRACK: "已经换歌，请刷新后再试。",
   DUPLICATE_TRACK: "这首歌已经在播放或排队了。",
   QUEUE_FULL: "队列已满，或你已排了三首歌。",

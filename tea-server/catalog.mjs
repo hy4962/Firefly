@@ -16,6 +16,15 @@ export const tracks = [
   { title: "晚安，明天见", artist: "暮色电台", cover: art("kirino-headpat"), beat: 0.76, key: 55 },
 ].map((track, id) => ({ ...track, id, seconds: track.seconds ?? track.beat * 96 }));
 
+export const mixtape = [
+  ["5257138", "屋顶", "周杰伦 / 温岚 / 吴宗宪", 319.039, "81BsxxhomJ4aJZYvEbyPkw==/109951165671182684"],
+  ["1436709403", "夏天的风", "火羊瞌睡了", 221.75, "rFUKVdOjqxgwAT6Zi6qv7A==/109951164906689206"],
+  ["1330348068", "起风了", "冯沁苑(买辣椒也用券)", 325.868, "diGAyEmpymX8G7JcnElncQ==/109951163699673355"],
+  ["1359356908", "晚安", "颜人中", 289.184, "-rC55JsnmEWvafJQsAZaWw==/109951170473693123"],
+].map(([id, title, artist, seconds, pic]) => ({
+  id, title, artist, seconds, cover: `https://p1.music.126.net/${pic}.jpg`,
+}));
+
 export function safeTrack(t) {
   if (Number.isInteger(t?.id)) return tracks[t.id];
   if (typeof t?.id !== "string" || !/^[1-9]\d{0,11}$/.test(t.id) ||

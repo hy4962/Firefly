@@ -198,11 +198,13 @@
   padding: 0 10px 10px;
 }
 .fm-tabs {
-  gap: 6px;
+  gap: 2px;
   border-bottom: 2px solid;
   padding: 5px 0;
 }
 .fm-tabs button {
+  padding: 0;
+  white-space: nowrap;
   height: 33px;
   flex: 1;
   font-size: 14px;
@@ -218,6 +220,7 @@
 .fm-tabs button:hover, .fm-search button:hover { background: #ffe8ab; }
 .fm-tabs b { font: 800 13px Arial; }
 .fm-results {
+  position: relative;
   flex: 1;
   min-height: 0;
   overflow-y: auto;
@@ -225,6 +228,14 @@
   scrollbar-width: thin;
   scrollbar-color: #d7cabc transparent;
 }
+.fm-shelves { display: flex; gap: 5px; padding: 5px 0; }
+.fm-shelves button {
+  flex: auto; font-size: 13px; height: 28px; padding: 0 3px;
+  border-radius: 5px; font-weight: bold; white-space: nowrap;
+}
+.fm-shelves button[aria-pressed=true] { background: var(--mint); }
+.fm-results .fm-summary { margin: 6px 0; font-size: 13px; }
+.fm-studio:has(.fm-shelves) .fm-band { display: none; }
 .fm-results p {
   text-align: center;
   color: #756a77;

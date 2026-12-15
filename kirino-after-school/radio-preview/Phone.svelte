@@ -207,7 +207,7 @@
               <button on:click={home} title="关闭应用" aria-label="关闭应用"><X size={19}/></button>
             </div>
             <div class="radio-app" hidden={app[0] !== "radio"}>
-              <Radio bind:this={radio} {widget} {toast} {chat} {user} room={data.room} {showChat} openRadio={() => launch("radio")}/>
+              <Radio bind:this={radio} visible={active === "radio"} {widget} {toast} {chat} {user} room={data.room} {showChat} openRadio={() => launch("radio")}/>
             </div>
             {#if app[0] !== "radio"}
               {#key contact || app[0]}

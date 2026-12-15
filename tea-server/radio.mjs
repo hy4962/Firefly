@@ -1,5 +1,5 @@
 import { readFileSync, writeFileSync, renameSync } from "node:fs";
-import { tracks, safeTrack } from "./catalog.mjs";
+import { tracks, mixtape, safeTrack } from "./catalog.mjs";
 import { Problem } from "./problem.mjs";
 
 async function netease(path) {
@@ -31,6 +31,33 @@ export async function search(q) {
   return songs;
 }
 
+export function parseLyrics(text = "") {
+  const offset = Number(text.match(/\[offset:([+-]?\d+)\]/i)?.[1] ?? 0);
+  const lines = [];
+  for (const row of text.slice(0, 64000).split(/\r?\n/)) {
+    const words = row.replace(/\[[^\]]*\]/g, "").trim().slice(0, 200);
+    if (!words) continue;
+    for (const stamp of row.matchAll(/\[(\d{1,3}):([0-5]\d(?:\.\d{1,3})?)\]/g)) {
+      lines.push({ at: Math.max(0, +stamp[1] * 60 + +stamp[2] - offset / 1000), words });
+    }
+  }
+  return lines.sort((a, b) => a.at - b.at).slice(0, 600);
+}
+
+const sheets = new Map();
+export async function lyrics(id) {
+  if (!/^[1-9]\d{0,11}$/.test(id)) throw new Problem(400, "BAD_TRACK");
+  const hit = sheets.get(id);
+  if (hit?.expires > Date.now()) return hit.lines;
+  const data = await netease(`song/lyric?id=${id}&lv=-1&tv=-1&kv=-1`);
+  const lines = parseLyrics(data.lrc?.lyric);
+  const translations = new Map(parseLyrics(data.tlyric?.lyric).map(l => [l.at, l.words]));
+  for (const line of lines) line.translation = translations.get(line.at);
+  if (sheets.size >= 100) sheets.delete(sheets.keys().next().value);
+  sheets.set(id, { lines, expires: Date.now() + 3600000 });
+  return lines;
+}
+
 async function resolve(id) {
   if (Number.isInteger(id) && tracks[id]) return tracks[id];
   if (typeof id !== "string" || !/^[1-9]\d{0,11}$/.test(id)) throw new Problem(400, "BAD_TRACK");
@@ -46,7 +73,8 @@ async function resolve(id) {
 }
 
 export function station(file, now = Date.now) {
-  const rotation = i => ({ ...tracks[i], by: "茶会轮播" });
+  const cycle = mixtape.flatMap((song, i) => [tracks[i * 2], tracks[i * 2 + 1], song]);
+  const rotation = i => ({ ...cycle[i], by: "茶会轮播" });
   let state;
   try {
     state = JSON.parse(readFileSync(file, "utf8"));
@@ -54,6 +82,8 @@ export function station(file, now = Date.now) {
     if (e.code !== "ENOENT") throw e;
     state = { current: rotation(0), started: now(), queue: [], history: [], recent: [], index: 0 };
   }
+  state.plays ??= [];
+  state.likes ??= {};
   const listeners = new Map(), votes = new Set();
   function save() {
     writeFileSync(file + ".tmp", JSON.stringify(state), { mode: 0o600 });
@@ -62,7 +92,17 @@ export function station(file, now = Date.now) {
   function advance(started) {
     const { current, queue, history } = state;
     state.history = [current, ...history.filter(t => t.id !== current.id)].slice(0, 20);
-    state.current = queue.shift() ?? rotation(state.index = (state.index + 1) % tracks.length);
+    if (queue.length) {
+      state.current = queue.shift();
+      const { user, by } = state.current;
+      state.plays.unshift({ user, by, song: safeTrack(state.current), started });
+      if (state.plays.length > 1000) state.plays.pop();
+    } else {
+      do {
+        state.index = (state.index + 1) % cycle.length;
+        state.current = rotation(state.index);
+      } while (current.id === state.current.id);
+    }
     state.started = started;
     votes.clear();
   }
@@ -84,7 +124,22 @@ export function station(file, now = Date.now) {
     const { users, needed } = sync();
     const { current, started, queue, history } = state;
     return { current, started, queue, history, listeners: users.size,
+      favorite: !!state.likes[user]?.some(t => t.id === current.id),
       votes: votes.size, needed, voted: votes.has(user), now: now() };
+  }
+  function book(user) {
+    sync();
+    const people = new Map(), songs = new Map();
+    for (const play of state.plays) {
+      const { by, song } = play;
+      if (!people.has(play.user)) people.set(play.user, { by, last: song.title, count: 0 });
+      if (!songs.has(song.id)) songs.set(song.id, { ...song, count: 0 });
+      people.get(play.user).count++;
+      songs.get(song.id).count++;
+    }
+    const top = map => [...map.values()].sort((a, b) => b.count - a.count).slice(0, 30);
+    return { people: top(people), songs: top(songs), total: state.plays.length,
+      mine: people.get(user)?.count ?? 0, likes: state.likes[user] ?? [] };
   }
   function listen(tab, user, enabled) {
     if (enabled) listeners.set(tab, { user: user || "anon:" + tab, time: now() });
@@ -96,7 +151,16 @@ export function station(file, now = Date.now) {
     const key = me.user + ":" + txn;
     if (state.recent.includes(key)) return snapshot(me.user);
     const { users, needed } = sync();
-    if (action === "vote") {
+    if (action === "like" || action === "unlike") {
+      const list = (state.likes[me.user] ?? []).filter(t => t.id !== id);
+      if (action === "like") {
+        const known = [state.current, ...state.queue, ...state.history, ...mixtape, ...tracks,
+          ...state.plays.map(p => p.song)].find(t => t.id === id);
+        if (list.length >= 100) throw new Problem(409, "LIBRARY_FULL");
+        list.unshift(known ? safeTrack(known) : await resolve(id));
+      }
+      state.likes[me.user] = list;
+    } else if (action === "vote") {
       if (started !== state.started) throw new Problem(409, "CHANGED_TRACK");
       if (!users.has(me.user)) throw new Problem(403, "NOT_LISTENING");
       votes.add(me.user);
@@ -121,7 +185,7 @@ export function station(file, now = Date.now) {
     save();
     return snapshot(me.user);
   }
-  return { snapshot, listen, change(...args) {
+  return { snapshot, listen, book, change(...args) {
     const result = tail.then(() => apply(...args));
     tail = result.catch(() => {});
     return result;
