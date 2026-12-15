@@ -1,7 +1,18 @@
 import { pack, markup } from "../tea-server/pack.mjs";
+import {
+  followWalineHost,
+  loginWaline,
+  resumeWaline,
+  walineUser,
+  watchWaline,
+  setWalineUser,
+} from "../src/utils/waline-auth";
 ("use strict");
 const $ = (id) => document.getElementById(id);
 const icons = {
+  user: '<circle cx="12" cy="8" r="4"/><path d="M4 21v-1a8 7 0 0 1 16 0v1"/>',
+  at: '<circle cx="12" cy="12" r="4"/><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-5 8.66"/>',
+  down: '<path d="M12 3v13m-6-6 6 6 6-6M5 21h14"/>',
   mail: '<rect x="2" y="4" width="20" height="16" rx="3"/><path d="m3 6 9 7 9-7"/>',
   pen: '<path d="m4 16-1 5 5-1L21 7q1-1 0-2l-2-2q-1-1-2 0zM14 6l4 4"/>',
   bookmark:
@@ -16,8 +27,6 @@ const icons = {
   volume:
     '<path d="M11 3 5 8H2v8h3l6 5zM15 8a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14"/>',
   mute: '<path d="M11 3 5 8H2v8h3l6 5zM16 9l6 6m0-6-6 6"/>',
-  settings:
-    '<path d="m9.7 2-.6 2.3-2 .9-2.3-.8L2.5 8.5l1.7 1.7v3.5l-1.7 1.8 2.3 4 2.3-.8 2 .9.6 2.4h4.6l.6-2.4 2-.9 2.3.8 2.3-4-1.7-1.8v-3.5l1.7-1.7-2.3-4.1-2.3.8-2-.9-.6-2.3Z"/><circle cx="12" cy="12" r="3.5"/>',
   search: '<circle cx="10.5" cy="10.5" r="7.5"/><path d="m16 16 5 5"/>',
   smile:
     '<circle cx="12" cy="12" r="9.5"/><path d="M8.6 10v.5m6.8-.5v.5M8 14q4 5 8 0"/>',
@@ -118,6 +127,10 @@ function updateSound() {
   $("sound").innerHTML = icon(state.sound ? "volume" : "mute");
   $("sound").setAttribute("aria-pressed", String(state.sound));
   $("sound").title = state.sound ? "关闭提示音" : "开启提示音";
+  const bell = $("bellKey");
+  bell.setAttribute("aria-pressed", String(state.sound));
+  bell.querySelector("svg").outerHTML = icon(state.sound ? "volume" : "mute");
+  bell.querySelector("span").textContent = state.sound ? "响铃" : "静音";
 }
 $("sound").onclick = () => {
   state.sound = !state.sound;
@@ -171,6 +184,7 @@ function bottom() {
 const api = "https://tea.0dm.cn";
 const preview =
   import.meta.env.DEV && ["localhost", "127.0.0.1"].includes(location.hostname);
+let account = walineUser();
 const rooms = { lobby: "互联茶室", local: "本站闲聊" };
 const emptyDraft = () => ({
   text: "",
@@ -214,6 +228,8 @@ const fingerprint = (s) =>
   [...s].reduce((v, c) => (31 * v + c.charCodeAt(0)) >>> 0, 0);
 const media = (uri) => api + "/media?uri=" + encodeURIComponent(uri);
 const errors = {
+  WALINE_EXPIRED: "Waline 登录已失效，请重新登录。",
+  WALINE_OFFLINE: "暂时连不上 Waline，请稍后重试。",
   SIGN_IN: "访客身份已过期，请重新取昵称。",
   INVALID_NAME: "请输入 1–16 个中英文、数字、短横线或下划线，请避开站务称呼。",
   M_FORBIDDEN: "当前身份没有这项房间权限。",
@@ -227,17 +243,26 @@ const errors = {
 async function request(path, body, signal) {
   if (preview && body) throw Error("本地预览只读，请在博客正式域名下发言。");
   const photo = body instanceof File;
+  const headers = body && !photo ? { "Content-Type": "application/json" } : {};
+  const token = preview ? undefined : account?.token;
+  if (token) headers.Authorization = "Bearer " + token;
   const timeout = AbortSignal.timeout(32000);
   const res = await fetch(api + path, {
     method: body ? "POST" : "GET",
     credentials: preview ? "omit" : "include",
     cache: "no-store",
     signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
-    headers: body && !photo ? { "Content-Type": "application/json" } : {},
+    headers,
+    redirect: "error",
     body: photo ? body : JSON.stringify(body),
   });
   const data = await res.json();
+  if (!preview && token !== account?.token) throw Error("登录身份已切换。");
   if (!res.ok) {
+    if (data.error === "WALINE_EXPIRED" && token) {
+      setWalineUser(null);
+      toast(errors.WALINE_EXPIRED);
+    }
     if (data.error === "SIGN_IN") me = null;
     throw Error(
       data.error === "M_LIMIT_EXCEEDED"
@@ -714,7 +739,7 @@ function updateClock() {
 }
 updateClock();
 setInterval(updateClock, 15000);
-const quick = [
+const phrases = [
   "好耶！",
   "收到～",
   "+1",
@@ -725,13 +750,159 @@ const quick = [
   "谢谢啦",
   "(˶•̀ᴗ•́˶)",
 ];
-quick.forEach((phrase, i) => {
-  const keycap = button(phrase, "", () => {
+function toDraft(text) {
+  dialog.close();
+  insert(text);
+}
+function inbox() {
+  if (!me) return settings();
+  const hits = events.filter(
+    (m) =>
+      m.sender !== me.user &&
+      (m.mentions?.includes(me.user) || lookup(m.reply)?.sender === me.user),
+  );
+  const list = el("div");
+  list.id = "results";
+  list.append(...hits.reverse().map(hit));
+  openDialog(
+    "提到我的 · " + hits.length,
+    el(
+      "small",
+      "",
+      hits.length
+        ? "最近收到的提及和回复，点一下回到原文。"
+        : "最近还没有人提到你或回复你。",
+    ),
+    list,
+  );
+}
+function album() {
+  const grid = el("div", "album");
+  for (const m of [...events].reverse()) {
+    if (!m.media) continue;
+    const item = button("", "", () => jump(m));
+    const img = el("img");
+    img.alt = m.sticker ? "贴纸" : "图片";
+    img.loading = "lazy";
+    img.src = media(m.media);
+    item.append(img, el("small", "", nick(m) + " · " + clock(m.time)));
+    grid.append(item);
+  }
+  openDialog(
+    "茶会相册",
+    el(
+      "small",
+      "",
+      grid.childElementCount
+        ? "最近的照片和贴纸，点一下回到原消息。"
+        : "最近还没有图片或贴纸。",
+    ),
+    grid,
+  );
+}
+function fortune() {
+  const day = new Date().toDateString();
+  const cards = [
+    [
+      "加推吉",
+      "今天宜安利一部舍不得看完的番。",
+      "最近有什么好看的番？求安利！",
+    ],
+    [
+      "甜点吉",
+      "今天的最后一块蛋糕，给你留着。",
+      "放学啦！有人一起去买甜点吗？",
+    ],
+    [
+      "同好吉",
+      "藏在书包里的爱好，今天可以拿出来晒晒。",
+      "大家最近都在沉迷什么呀？",
+    ],
+    ["通关吉", "卡了三天的关，今天再试一次吧。", "今晚有人一起打游戏吗？"],
+    [
+      "小憩吉",
+      "耳机戴好，让喜欢的歌陪你走回家。",
+      "来交换一首今天循环的歌吧！",
+    ],
+    [
+      "来信吉",
+      "今天的一声招呼，也许会多一个茶友。",
+      "我来茶室报到啦，大家好呀！",
+    ],
+  ];
+  const i = fingerprint(day + (me?.user || "")) % cards.length;
+  const [title, note, phrase] = cards[i];
+  const card = el("div", "fortune");
+  card.append(portrait(i), el("strong", "", title), el("p", "", note));
+  openDialog(
+    "今日放学签",
+    card,
+    el("small", "", "话题 · " + phrase),
+    button("写进草稿", "primary", () => toDraft(phrase)),
+  );
+}
+const shortcuts = [
+  ["提到我", "at", inbox],
+  ["相册", "image", album],
+  ["置顶", "megaphone", () => $("notice").click()],
+  ["搜索", "search", () => search()],
+  ["抽签", "heart", fortune],
+  [
+    "贴纸",
+    "smile",
+    () => {
+      mode = "sticker";
+      drawPicker();
+      picker(true);
+    },
+  ],
+  [
+    "短语",
+    "chat",
+    () => {
+      const list = el("div", "options");
+      list.append(
+        ...phrases.map((text) => button(text, "pill", () => toDraft(text))),
+      );
+      openDialog(
+        "快捷短语",
+        el("small", "", "点一下写进草稿，发送前还可以修改。"),
+        list,
+      );
+    },
+  ],
+  ["铃声", "volume", () => $("sound").click()],
+  ["最新", "down", bottom],
+];
+shortcuts.forEach(([label, glyph, action], i) => {
+  const keycap = button("", "", () => {
     if (sheet.open) sheet.close();
-    insert(phrase);
+    action();
   });
-  keycap.prepend(el("b", "", String(i + 1)));
+  if (glyph === "volume") keycap.id = "bellKey";
+  keycap.innerHTML = icon(glyph);
+  const number = el("b", "", String(i + 1));
+  number.setAttribute("aria-hidden", "true");
+  keycap.prepend(number);
+  keycap.append(el("span", "", label));
+  keycap.title = label + " · Alt + " + (i + 1);
+  keycap.setAttribute("aria-keyshortcuts", "Alt+" + (i + 1));
   $("quick").append(keycap);
+});
+document.addEventListener("keydown", (e) => {
+  if (
+    e.isComposing ||
+    e.repeat ||
+    dialog.open ||
+    !e.altKey ||
+    e.ctrlKey ||
+    e.metaKey ||
+    e.shiftKey ||
+    !/^Digit[1-9]$/.test(e.code)
+  )
+    return;
+  e.preventDefault();
+  $("quick").children[Number(e.code.slice(-1)) - 1].click();
 });
 function resize() {
   input.style.height = "auto";
@@ -956,14 +1127,83 @@ function composeBar() {
     );
   }
   $("identity").textContent =
-    (me ? me.name : "取昵称") +
+    (me?.name || account?.display_name || "登录 / 访客昵称") +
     " · " +
     (room === "lobby" ? "跨站公开" : "本站公开");
   $("send").disabled = busy || !ready;
   input.readOnly = busy;
-  $("send").title = me ? "发送 (Enter)" : "取昵称后发言";
+  $("send").title = me ? "发送 (Enter)" : "登录或取昵称后发言";
+  paintAccount();
   for (const btn of document.querySelectorAll("#rooms button,#composer button"))
     btn.disabled = busy || (btn.id === "send" && !ready);
+}
+let loggingIn = false,
+  accountView;
+function paintAccount() {
+  const btn = $("account");
+  const name = me?.name || account?.display_name;
+  const title = name
+    ? `${account ? "Waline" : "访客"} · ${name}`
+    : "使用 Waline 登录";
+  const view = JSON.stringify([title, me?.user, me?.avatar, account?.avatar]);
+  if (accountView !== view) {
+    accountView = view;
+    btn.title = title;
+    btn.setAttribute("aria-label", title);
+    btn.replaceChildren();
+    if (!me?.avatar && /^https:\/\//i.test(account?.avatar)) {
+      const img = el("img", "avatar");
+      img.alt = "";
+      img.referrerPolicy = "no-referrer";
+      img.onerror = () => img.replaceWith(portrait(0, true));
+      img.src = account.avatar;
+      btn.append(img);
+    } else if (me) btn.append(avatar({ ...me, sender: me.user }));
+    else btn.innerHTML = icon("user");
+    btn.append(el("span", "", name || "登录"));
+  }
+  btn.disabled = busy || loggingIn;
+}
+async function login() {
+  if (busy || loggingIn) return;
+  loggingIn = true;
+  dialog.close();
+  paintAccount();
+  try {
+    await loginWaline();
+  } catch (error) {
+    toast(error.message || "登录失败，请稍后重试。");
+  } finally {
+    loggingIn = false;
+    paintAccount();
+  }
+}
+function clearDrafts() {
+  for (const key in drafts) {
+    if (drafts[key].src) URL.revokeObjectURL(drafts[key].src);
+    drafts[key] = emptyDraft();
+  }
+  input.value = "";
+  resize();
+}
+function accountChanged(next) {
+  if (account && next?.objectId !== account.objectId) clearDrafts();
+  account = next;
+  pause();
+  dialog.close();
+  me = null;
+  canPin = false;
+  revision = "";
+  lastBeat = 0;
+  composeBar();
+  if (ready) render(atEnd());
+  if (account && !preview && !busy) mutate("waline", {});
+  else load();
+}
+function logoutWaline() {
+  if (!preview) request("/logout", {}).catch(() => {});
+  setWalineUser(null);
+  toast("已退出茶室和博客评论");
 }
 function settings() {
   if (busy) return;
@@ -974,6 +1214,23 @@ function settings() {
       ? "这里的发言会同步到 Matrix 互联大厅和友站。"
       : "这里的消息仅发送到本站的公开房间。",
   );
+  if (account) {
+    const person = me && { ...me, sender: me.user };
+    openDialog(
+      "我的茶会通行证",
+      person
+        ? memberRow(person, () => profile(person))
+        : el("strong", "", account.display_name),
+      el("small", "", "Waline · 与博客评论共用账号"),
+      note,
+      ...(person
+        ? [el("small", "address", me.user), copyButton("复制 ID", me.user)]
+        : [button("重新同步", "pill", () => accountChanged(account))]),
+      button("退出茶室和博客评论", "pill danger", logoutWaline),
+    );
+    return;
+  }
+  const waline = button("使用 Waline 登录", "primary", login);
   if (me) {
     openDialog(
       "我的茶会通行证",
@@ -983,6 +1240,8 @@ function settings() {
       ),
       el("small", "address", me.user),
       copyButton("复制 ID", me.user),
+      el("small", "", "切换到博客账号后，原访客身份无法恢复。"),
+      waline,
       button("退出身份", "pill danger", () =>
         openDialog(
           "退出茶室？",
@@ -1005,7 +1264,10 @@ function settings() {
     if (e.key === "Enter" && !e.isComposing) submit.click();
   };
   openDialog(
-    "放学后，怎么称呼你？",
+    "茶会通行证",
+    waline,
+    el("small", "", "与博客评论同步登录、昵称和头像。"),
+    el("b", "", "或以访客身份加入"),
     note,
     field,
     el(
@@ -1017,9 +1279,9 @@ function settings() {
     ),
     submit,
   );
-  field.focus();
 }
-$("identity").onclick = $("settings").onclick = settings;
+$("identity").onclick = settings;
+$("account").onclick = () => (account || me ? settings() : login());
 function pause() {
   clearTimeout(timer);
   controller?.abort();
@@ -1046,23 +1308,19 @@ async function mutate(action, params) {
       if (payload.reply) query.set("reply", payload.reply);
       await request("/photo?" + query, d.photo);
     } else {
-      const account = ["logout", "session"].includes(action);
+      const accountAction = ["logout", "session", "waline"].includes(action);
       const result = await request(
-        "/" + action + (account ? "" : "?room=" + room),
-        account ? params : payload,
+        "/" + action + (accountAction ? "" : "?room=" + room),
+        accountAction ? params : payload,
       );
-      if (action === "session") {
+      if (action === "session" || action === "waline") {
         me = result;
         lastBeat = 0;
+        if (action === "waline") toast("欢迎回来，" + me.name + "！");
       }
       if (action === "logout") {
         me = null;
-        for (const key in drafts) {
-          if (drafts[key].src) URL.revokeObjectURL(drafts[key].src);
-          drafts[key] = emptyDraft();
-        }
-        input.value = "";
-        resize();
+        clearDrafts();
       }
     }
     if (action === "send" || action === "photo") {
@@ -1214,7 +1472,7 @@ async function load() {
       : room === "lobby"
         ? "● Matrix 互联中"
         : "● 已连接";
-    if (me && !preview && Date.now() - lastBeat > 18000) {
+    if (me && !me.waline && !preview && Date.now() - lastBeat > 18000) {
       lastBeat = Date.now();
       request("/heartbeat?room=" + room, {}).catch(() => {
         lastBeat = 0;
@@ -1261,5 +1519,8 @@ window.addEventListener("resize", () => {
   if (window.innerWidth > 900) sheet.close();
 });
 updateSound();
+followWalineHost();
+watchWaline(accountChanged);
+resumeWaline().catch((e) => toast(e.message));
 connect();
 fit();

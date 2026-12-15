@@ -3,7 +3,6 @@ import {
 	addComment,
 	deleteComment,
 	getComment,
-	login as loginWithWaline,
 	updateComment,
 } from "@waline/api";
 import {
@@ -41,6 +40,14 @@ import {
 	mergeGuestbookMessages,
 	normalizeGuestbookComment,
 } from "@/utils/guestbook-chat";
+import {
+	followWalineHost,
+	loginWaline,
+	resumeWaline,
+	setWalineUser,
+	walineUser,
+	watchWaline,
+} from "@/utils/waline-auth";
 import { GB_LANG } from "@/utils/guestbook-lang";
 import GuestbookChatComposer from "./GuestbookChatComposer.svelte";
 import GuestbookChatMessage from "./GuestbookChatMessage.svelte";
@@ -213,19 +220,6 @@ function removeStoredValue(storage: Storage, key: string) {
 	}
 }
 
-function isAuthUser(value: unknown): value is GuestbookAuthUser {
-	if (!value || typeof value !== "object") return false;
-	const user = value as Partial<GuestbookAuthUser>;
-	return (
-		typeof user.display_name === "string" &&
-		typeof user.email === "string" &&
-		typeof user.token === "string" &&
-		user.token.length > 0 &&
-		typeof user.objectId === "number" &&
-		(user.type === "administrator" || user.type === "guest")
-	);
-}
-
 function isProfile(value: unknown): value is GuestbookProfile {
 	if (!value || typeof value !== "object") return false;
 	const storedProfile = value as Partial<GuestbookProfile>;
@@ -236,84 +230,19 @@ function isProfile(value: unknown): value is GuestbookProfile {
 	);
 }
 
-function readAuthentication(): GuestbookAuthUser | null {
-	const sessionUser = readStoredValue<unknown>(
-		sessionStorage,
-		AUTH_STORAGE_KEY,
-	);
-	if (isAuthUser(sessionUser)) return sessionUser;
-	const persistentUser = readStoredValue<unknown>(
-		localStorage,
-		AUTH_STORAGE_KEY,
-	);
-	if (!isAuthUser(persistentUser)) return null;
-	if (persistentUser.type === "administrator") {
-		removeStoredValue(localStorage, AUTH_STORAGE_KEY);
-		writeStoredValue(sessionStorage, AUTH_STORAGE_KEY, persistentUser);
-	}
-	return persistentUser;
-}
-
-function persistAuthentication(user: GuestbookAuthUser) {
-	removeStoredValue(localStorage, AUTH_STORAGE_KEY);
-	removeStoredValue(sessionStorage, AUTH_STORAGE_KEY);
-	const storage =
-		user.type === "administrator"
-			? sessionStorage
-			: user.remember
-				? localStorage
-				: sessionStorage;
-	writeStoredValue(storage, AUTH_STORAGE_KEY, user);
-}
-
 function clearAuthentication() {
-	authUser = null;
+	setWalineUser(null);
+}
+
+function applyAccount(user: GuestbookAuthUser | null) {
+	authUser = user;
 	editingMessageId = null;
 	editDraft = "";
 	deleteTarget = null;
 	messageActionError = null;
 	if (deleteDialog?.open) deleteDialog.close();
-	removeStoredValue(localStorage, AUTH_STORAGE_KEY);
-	removeStoredValue(sessionStorage, AUTH_STORAGE_KEY);
-}
-
-interface WalineTokenResponse {
-	errno: number;
-	errmsg?: string;
-	data?: unknown;
-}
-
-function removeLoginTokenFromURL() {
-	const url = new URL(window.location.href);
-	if (!url.searchParams.has("token")) return;
-	url.searchParams.delete("token");
-	window.history.replaceState(
-		window.history.state,
-		"",
-		`${url.pathname}${url.search}${url.hash}`,
-	);
-}
-
-async function restoreWalineRedirectLogin(token: string) {
-	if (!serverURL) throw new Error(GB_LANG.gbServerNotConfiguredLogin);
-	const response = await fetch(
-		`${serverURL.replace(/\/+$/u, "")}/api/token?lang=${encodeURIComponent(lang)}`,
-		{ headers: { Authorization: `Bearer ${token}` } },
-	);
-	if (!response.ok) throw new Error(GB_LANG.gbLoginVerifyFailed);
-
-	const result = (await response.json()) as WalineTokenResponse;
-	const user =
-		result.errno === 0 && result.data && typeof result.data === "object"
-			? { ...(result.data as Record<string, unknown>), token, remember: false }
-			: null;
-	if (!isAuthUser(user)) {
-		throw new Error(result.errmsg || GB_LANG.gbLoginExpired);
-	}
-
-	authUser = user;
-	persistAuthentication(user);
 	composerError = "";
+	if (!loggingIn && !isOffline) void loadInitial();
 }
 
 function finishDataRequest(controller: AbortController) {
@@ -941,10 +870,7 @@ async function handleLogin() {
 	composerError = "";
 
 	try {
-		const user = await loginWithWaline({ serverURL, lang });
-		if (!isAuthUser(user)) throw new Error(GB_LANG.gbLoginInvalidResponse);
-		authUser = user;
-		persistAuthentication(user);
+		await loginWaline();
 		await loadInitial();
 	} catch (error) {
 		composerError =
@@ -956,22 +882,16 @@ async function handleLogin() {
 	}
 }
 
-async function initializeGuestbook(returnedToken: string | null) {
-	if (returnedToken && loginMode !== "disable") {
+async function initializeGuestbook() {
+	if (loginMode !== "disable") {
 		loggingIn = true;
 		try {
-			await restoreWalineRedirectLogin(returnedToken);
-		} catch (error) {
-			composerError =
-				error instanceof Error && error.message
-					? error.message
-					: GB_LANG.gbLoginVerifyFailed;
+			await resumeWaline();
+		} catch {
+			composerError = GB_LANG.gbLoginVerifyFailed;
 		} finally {
-			removeLoginTokenFromURL();
 			loggingIn = false;
 		}
-	} else if (returnedToken) {
-		removeLoginTokenFromURL();
 	}
 
 	if (isOffline) {
@@ -987,7 +907,6 @@ async function initializeGuestbook(returnedToken: string | null) {
 
 function handleLogout() {
 	clearAuthentication();
-	void loadInitial();
 }
 
 function handleProfileChange(nextProfile: GuestbookProfile) {
@@ -1008,12 +927,16 @@ onMount(() => {
 		PROFILE_STORAGE_KEY,
 	);
 	if (isProfile(storedProfile)) profile = storedProfile;
-	if (loginMode === "disable") clearAuthentication();
-	else authUser = readAuthentication();
+	// Retire the private guestbook session; a stale copy must never undo logout.
+	removeStoredValue(localStorage, AUTH_STORAGE_KEY);
+	removeStoredValue(sessionStorage, AUTH_STORAGE_KEY);
+	if (loginMode !== "disable") followWalineHost();
+	const stopWatching =
+		loginMode === "disable" ? null : watchWaline(applyAccount);
+	if (stopWatching) authUser = walineUser();
 	draft = readStoredString(localStorage, DRAFT_STORAGE_KEY);
 	isOffline = !navigator.onLine;
-	const returnedToken = new URL(window.location.href).searchParams.get("token");
-	void initializeGuestbook(returnedToken);
+	void initializeGuestbook();
 	if (
 		announcements[0] &&
 		readStoredString(localStorage, ANNOUNCEMENT_DISMISS_KEY) !== "1"
@@ -1026,6 +949,7 @@ onMount(() => {
 	window.addEventListener("offline", handleOffline);
 
 	return () => {
+		stopWatching?.();
 		if (pollTimer) window.clearInterval(pollTimer);
 		dataController?.abort();
 		initialMediaCleanup?.();

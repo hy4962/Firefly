@@ -21,6 +21,7 @@ import {
 } from "./matrix.mjs";
 
 import { imageType } from "./content.mjs";
+import { authenticate } from "./waline.mjs";
 const origins = new Set(["https://www.0dm.cn", "https://0dm.cn"]);
 const expires = 30 * 86400;
 const cookie = "__Host-chiba";
@@ -99,7 +100,10 @@ async function handle(req, res) {
   } else if (origins.has(origin)) {
     res.setHeader("Access-Control-Allow-Origin", origin);
     res.setHeader("Access-Control-Allow-Credentials", "true");
-    res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+    res.setHeader(
+      "Access-Control-Allow-Headers",
+      "Content-Type, Authorization",
+    );
     res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
   } else if (origin || req.method !== "GET") throw new Problem(403, "ORIGIN");
   if (req.method === "OPTIONS") {
@@ -113,7 +117,7 @@ async function handle(req, res) {
   const key = req.headers.cookie?.match(
     /(?:^|;\s*)__Host-chiba=([0-9a-f]{64})(?:;|$)/,
   )?.[1];
-  const me = current(key);
+  let me = current(key);
   const route = req.method + " " + url.pathname;
   // Network limits supplement per-user and global quotas. Only the final proxy hop is used.
   const ip = hash(
@@ -132,6 +136,30 @@ async function handle(req, res) {
     return bytes;
   }
   limit("http:" + ip, 360, 60000);
+  // A Waline identity is request-scoped. Removing WALINE_USER on any page
+  // immediately stops authenticated requests, without a second login cookie.
+  if (req.headers.authorization) {
+    if (!origins.has(origin)) throw new Problem(403, "ORIGIN");
+    const guest = me;
+    me = await authenticate(
+      req.headers.authorization,
+      route !== "GET /events" && route !== "POST /heartbeat",
+      () => {
+        limit("waline:" + ip, 12, 3600000);
+        limit("waline", 80, 3600000);
+      },
+    );
+    if (guest && current(key)) {
+      heartbeat(guest, true);
+      unlinkSync(filename(key));
+      setCookie(res, "");
+    }
+    if (route === "POST /waline") {
+      await parse(req);
+      heartbeat(me);
+      return me;
+    }
+  }
   if (route === "POST /session") {
     if (me) return me;
     const { name } = await parse(req);
@@ -159,7 +187,7 @@ async function handle(req, res) {
     await parse(req);
     if (me) {
       heartbeat(me, true);
-      unlinkSync(filename(key));
+      if (!me.waline) unlinkSync(filename(key));
     }
     setCookie(res, "");
     return {};
@@ -181,6 +209,7 @@ async function handle(req, res) {
     throw new Problem(400, "INVALID_ROOM");
   const r = await room(which);
   if (route === "GET /events") {
+    if (me?.waline) heartbeat(me);
     const events = await timeline(r);
     const people = members(r);
     const snapshot = {

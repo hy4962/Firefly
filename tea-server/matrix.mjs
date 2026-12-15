@@ -66,6 +66,19 @@ export async function register(name, nickname) {
   await profile(user, nickname + " · 折腾进行时");
   return user;
 }
+export async function updateProfile(user, name, avatar, old) {
+  if (name !== old.name) await profile(user, name + " · 折腾进行时");
+  if (avatar !== old.avatar)
+    await put(
+      "profile/" + encode(user) + "/avatar_url",
+      { avatar_url: avatar || "" },
+      user,
+    );
+  for (const r of rooms.values()) {
+    r.namesAt = 0;
+    await invalidate(r);
+  }
+}
 const rooms = new Map();
 const lobbyAlias = "#lobby:detached.online";
 export async function init() {
@@ -156,7 +169,7 @@ export async function preparePack() {
     }
   }
 }
-async function upload(bytes, user) {
+export async function upload(bytes, user) {
   if (!imageType(bytes)) throw new Problem(400, "BAD_IMAGE");
   const { content_uri } = await matrix("POST", "", user, bytes);
   if (!mxc(content_uri)) throw new Problem(502, "UPLOAD_FAILED");
@@ -353,6 +366,7 @@ export function heartbeat(me, leave = false) {
   else
     hearts.set(me.user, {
       name: me.name,
+      avatar: me.avatar,
       at: now,
       pushed: push ? now : prior.pushed,
     });
@@ -380,7 +394,7 @@ function person(r, sender) {
     sender,
     local,
     name: name.slice(0, 80),
-    avatar: mxc(m?.avatar_url),
+    avatar: mxc(m?.avatar_url) || hearts.get(sender)?.avatar,
     online,
   };
 }
@@ -538,13 +552,14 @@ const downloading = new Map();
 export async function download(uri) {
   if (
     !mxc(uri) ||
-    ![...rooms.values()].some(
-      (r) =>
-        Object.values(r.names).some((m) => m.avatar_url === uri) ||
-        [...r.events, ...r.pins].some(
-          (e) => e.media === uri || e.parts?.some((p) => p.image === uri),
-        ),
-    )
+    (![...hearts.values()].some((entry) => entry.avatar === uri) &&
+      ![...rooms.values()].some(
+        (r) =>
+          Object.values(r.names).some((m) => m.avatar_url === uri) ||
+          [...r.events, ...r.pins].some(
+            (e) => e.media === uri || e.parts?.some((p) => p.image === uri),
+          ),
+      ))
   )
     throw new Problem(404, "NOT_FOUND");
   return downloadFromMatrix(uri);
