@@ -455,12 +455,10 @@
 				id: "ff-booknav-covers-js",
 				src: "/assets/js/booknav-covers.js",
 			},
-			// 茶室已改为 ChatApp Svelte 组件，不再加载旧的三栏聊天脚本。
 			// 「最近评论」：全站加载 —— 桌面挂右栏、移动端挂底部栏，挂载逻辑在 js 里
 			// （备案审核期间曾暂停，2026-11-18 恢复）
 			{
 				path: /.*/,
-				skip: /^\/chat\/?$/,
 				id: "ff-recent-comments-js",
 				src: "/assets/js/recent-comments.js?v=6",
 			},
@@ -468,7 +466,6 @@
 				// 搜索预热：全站加载 —— 空转时就起 pagefind 的 worker/wasm/索引，
 				// 顺带把「回车 = 进第一条结果」补上（上游搜索框没有 Enter 处理）
 				path: /.*/,
-				skip: /^\/chat\/?$/,
 				id: "ff-search-warmup-js",
 				src: "/assets/js/search-warmup.js?v=1",
 			},
@@ -476,7 +473,6 @@
 				// 评论区「回复折叠」：全站加载 —— 每条评论下的回复默认展示 2 条，
 				// 多出来的收在「展开更多」后面。没有 #waline 的页面自动空转。
 				path: /.*/,
-				skip: /^\/chat\/?$/,
 				id: "ff-comment-reply-collapse-js",
 				src: "/assets/js/comment-reply-collapse.js?v=2",
 			},
@@ -484,7 +480,6 @@
 				// 评论区「回复引用」：全站加载 —— 顺着 wl-reply-to 的锚点把被回复那条
 				// 摘成引用块，免得只看到 `@昵称：` 却不知道在回哪句。
 				path: /.*/,
-				skip: /^\/chat\/?$/,
 				id: "ff-comment-reply-quote-js",
 				src: "/assets/js/comment-reply-quote.js?v=3",
 			},
@@ -509,7 +504,6 @@
 				// 「天气预报」卡片：全站加载 —— 数据来自 uapis.cn（免费无 key，按访客
 				// IP 定位），桌面挂右栏、移动端挂底部栏，挂载与渲染逻辑都在 js 里。
 				path: /.*/,
-				skip: /^\/chat\/?$/,
 				id: "ff-weather-js",
 				src: "/assets/js/weather-card.js?v=2",
 			},
@@ -532,7 +526,6 @@
 			for (i = 0; i < PAGE_SCRIPTS.length; i++) {
 				var entry = PAGE_SCRIPTS[i];
 				if (!entry.path.test(pathname)) continue;
-				if (entry.skip && entry.skip.test(pathname)) continue;
 				if (document.getElementById(entry.id)) continue;
 				var script = document.createElement("script");
 				script.id = entry.id;
@@ -1105,21 +1098,6 @@
 		border-radius: 0.375rem;
 		background: var(--primary);
 	}
-	.ff-rc-goto {
-		flex: 0 0 auto;
-		font-size: 0.8rem;
-		font-weight: 500;
-		color: var(--primary);
-		text-decoration: none;
-		transition: opacity 180ms ease;
-	}
-	.ff-rc-goto:hover {
-		opacity: 0.72;
-	}
-	.ff-rc-goto:hover span {
-		text-decoration: underline dashed;
-		text-underline-offset: 0.25em;
-	}
 	.ff-rc-body {
 		padding: 1rem; /* 对应 WidgetLayout 内容区的 px-4 pt-4 */
 	}
@@ -1274,7 +1252,6 @@
 <div id="ff-rc" class="ff-rc card-base" hidden>
 	<div class="ff-rc-title">
 		<span class="ff-rc-name">最近评论</span>
-		<a class="ff-rc-goto" href="/chat/"><span>去茶室</span></a>
 	</div>
 	<div class="ff-rc-body">
 		<div class="ff-rc-list" data-ff-rc-list></div>
@@ -2609,14 +2586,13 @@
 			font-weight: 700;
 		}
 
-		/* 「低价米饭」「聊天茶室」两个自定义入口：保留主题色文字强调 */
-		html body #navbar[data-transparent-mode] > div > div:first-child > div:nth-child(2) .dropdown-container > a[href="https://sukiai.cn/"],
-		html body #navbar[data-transparent-mode] > div > div:first-child > div:nth-child(2) .dropdown-container > a[href="/chat/"] {
+		/* 「低价米饭」入口：保留主题色文字强调 */
+		html body #navbar[data-transparent-mode] > div > div:first-child > div:nth-child(2) .dropdown-container > a[href="https://sukiai.cn/"] {
 			color: var(--primary) !important;
 			font-weight: 700;
 		}
 
-		/* 顶级项图标：本站一级菜单有 10 个（参考站 7 个），加上图标就超出可用列宽，
+		/* 顶级项图标：本站一级菜单较多，加上图标就超出可用列宽，
 		   所以顶栏一律不显示图标，只留文字；下拉面板里的图标照旧 */
 
 		/* 本站一级菜单 10 项，列宽一旦吃紧就得缩排，否则会顶到工具岛上 */

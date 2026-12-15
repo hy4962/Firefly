@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#fff7e6">
+  <title>放学后茶会！ · 闲聊大厅</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cg fill='%23ff81ad' stroke='%23242031' stroke-width='2' transform='rotate(20 16 16)'%3E%3Crect x='3' y='7' width='26' height='7' rx='2'/%3E%3Crect x='3' y='18' width='26' height='7' rx='2'/%3E%3C/g%3E%3C/svg%3E">
+  <link rel="stylesheet" href="style.css">
+  <script src="chat.js" defer></script>
+</head>
+<body>
+<svg class="defs" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <symbol id="shine" viewBox="0 0 56 66"><path d="M28 2Q31 29 54 33Q32 36 28 64Q24 38 2 33Q24 29 28 2Z" stroke="currentColor" stroke-width="3" stroke-linejoin="round"/></symbol>
+    <symbol id="star" viewBox="0 0 64 64"><path d="M31 4Q32 2 34 5L42 21L60 24Q63 25 60 28L47 40L50 58Q50 61 47 59L32 51L16 59Q13 61 14 57L17 40L4 27Q2 24 6 24L23 21Z" stroke="currentColor" stroke-width="3.5" stroke-linejoin="round"/></symbol>
+  </defs>
+</svg>
+<main>
+  <aside class="poster">
+    <div class="sun"></div>
+    <svg class="deco twinkle"><use href="#shine"/></svg>
+    <svg class="deco mini"><use href="#shine"/></svg>
+    <svg class="deco sparkle"><use href="#star"/></svg>
+    <div class="dots"></div>
+    <div class="brand">
+      <h1><span>放学后</span><b>茶会<i>!</i></b></h1>
+      <div class="romaji">AFTER SCHOOL CHAT</div>
+      <span class="pins" aria-hidden="true"></span>
+      <svg class="deco logo-star"><use href="#star"/></svg>
+    </div>
+    <button id="openPhone" aria-label="打开翻盖机" aria-haspopup="dialog">
+      <span data-icon="mail"></span>翻盖机
+    </button>
+    <div id="dock">
+      <section class="handset" id="handset" aria-label="桐乃的翻盖机">
+        <div class="lid">
+          <div class="earpiece" aria-hidden="true"><i></i></div>
+          <div class="lcd">
+            <div class="signal">
+              <svg viewBox="0 0 24 14" aria-hidden="true"><path fill="currentColor" d="M0 10h4v4H0zm6-3h4v7H6zm6-3h4v10h-4zm6-4h4v14h-4z"/></svg>
+              <strong>OREIMO</strong>
+              <time id="phoneClock"></time>
+              <i aria-hidden="true"></i>
+            </div>
+            <div class="display">
+              <div class="phone-bar">
+                <button id="previous" data-icon="prev" aria-label="上一条" title="上一条"></button>
+                <div id="phoneTitle" aria-live="polite"></div>
+                <button id="next" data-icon="next" aria-label="下一条" title="下一条"></button>
+              </div>
+              <div id="reading">
+                <div id="sender"></div>
+                <div id="letter" tabindex="0"></div>
+              </div>
+              <div id="writing" hidden>
+                <textarea id="shortText" rows="3" maxlength="140" aria-label="手机短消息" placeholder="按下方数字键，或在这里打字…"></textarea>
+                <small id="remaining"></small>
+              </div>
+              <button id="phoneAction"></button>
+            </div>
+          </div>
+          <div class="model" aria-hidden="true"><b></b>KIRINO<i>★</i>04<b></b></div>
+        </div>
+        <div class="joint" aria-hidden="true"><i></i></div>
+        <div class="base">
+          <div class="switches" role="group" aria-label="翻盖机功能">
+            <button id="inbox"><span data-icon="mail"></span>短信</button>
+            <button id="saved"><span data-icon="bookmark"></span>收藏</button>
+            <button id="compose"><span data-icon="pen"></span>写信</button>
+          </div>
+          <div class="quick" id="quick" role="group" aria-label="快捷短语，点按后可修改"></div>
+          <div class="mic" aria-hidden="true"></div>
+        </div>
+        <svg class="charm" viewBox="0 0 100 180" aria-hidden="true">
+          <g stroke="currentColor" stroke-width="3.5" fill="none">
+            <path d="M6 9 C42 -6 50 24 46 65 M6 9 Q60 15 46 65"/>
+            <circle cx="46" cy="64" r="8" fill="#fff"/>
+            <circle cx="46" cy="81" r="9" fill="#76dedb"/>
+            <circle cx="46" cy="97" r="7" fill="#fff4db"/>
+          </g>
+          <use href="#star" fill="#ffda4d" x="6" y="94" width="84" height="84" transform="rotate(11 48 136)"/>
+          <path d="M26 136l10-1 6-9" fill="none" stroke="white" stroke-width="4" stroke-linecap="round"/>
+        </svg>
+      </section>
+    </div>
+  </aside>
+  <section class="desk" aria-label="放学后聊天室">
+    <div class="topbar">
+      <nav aria-label="切换聊天室" id="rooms"></nav>
+      <div class="actions">
+        <button data-icon="search" id="search" title="搜索当前房间" aria-label="搜索当前房间"></button>
+        <button data-icon="volume" id="sound" title="提示音" aria-label="提示音"></button>
+        <button data-icon="settings" id="settings" title="个人设置" aria-label="个人设置"></button>
+      </div>
+    </div>
+    <div class="paper">
+      <header>
+        <button id="notice" title="查看公告"><span data-icon="megaphone"></span><span id="topic"></span></button>
+        <button id="members" title="查看在线成员"><span id="faces"></span><i></i>4 人在线</button>
+      </header>
+      <div id="history" tabindex="0" aria-label="聊天记录" role="log"></div>
+      <button id="latest" hidden>回到底部 ↓</button>
+      <footer>
+        <div id="picker" hidden></div>
+        <div id="preview" hidden></div>
+        <form id="composer">
+          <button type="button" data-icon="smile" title="表情与贴纸" aria-label="表情与贴纸" id="stickers" aria-expanded="false"></button>
+          <button type="button" data-icon="image" title="添加图片" aria-label="添加图片" id="upload"></button>
+          <input hidden type="file" accept="image/png,image/jpeg,image/webp,image/gif" id="file">
+          <textarea id="message" rows="1" placeholder="说点什么吧…" maxlength="2000" aria-label="消息"></textarea>
+          <button id="send" title="发送 (Enter)" aria-label="发送"><span>发送</span><span data-icon="send"></span></button>
+        </form>
+      </footer>
+    </div>
+  </section>
+</main>
+<dialog id="phoneSheet" aria-label="桐乃的翻盖机">
+  <button id="foldPhone" aria-label="收起翻盖机" data-icon="close"></button>
+  <div id="mobileDock"></div>
+</dialog>
+<dialog id="dialog" aria-labelledby="heading">
+  <div class="dialog-title"><h2 id="heading"></h2><button data-icon="close" id="close" aria-label="关闭"></button></div>
+  <div id="content"></div>
+</dialog>
+<div id="toast" role="status" hidden></div>
+</body>
+</html>

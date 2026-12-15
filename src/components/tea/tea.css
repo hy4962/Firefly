@@ -1,0 +1,1091 @@
+.tea {
+	--ink: #34415f;
+	--tangerine: #bd5914;
+	--apricot: #ffbf70;
+	--sailor: #425475;
+	--mute: #586b85;
+	--accent: #385781;
+	--solid: #40577c;
+	--paper: #fffef9;
+	--wash: #eaf3fd;
+	--bubble: rgb(255 255 252/0.95);
+	--self: #ffebcf;
+	--shadow: 0 4px 15px #233e5420, 0 1px 2px #22405218;
+
+	position: relative;
+	isolation: isolate;
+	height: 100%;
+	width: 100%;
+	overflow: hidden;
+	color: var(--ink);
+	font-size: 15px;
+	line-height: 1.5;
+	font-family: inherit;
+}
+.dark .tea {
+	--ink: #f7f3e9;
+	--tangerine: #ffbe6e;
+	--sailor: #8098c7;
+	--paper: #242c43;
+	--mute: #bfcbe3;
+	--accent: #9fdcff;
+	--solid: #40577c;
+	--wash: #353f5d;
+	--bubble: rgb(33 41 61/0.96);
+	--self: #583e39;
+}
+.tea * {
+	box-sizing: border-box;
+}
+.tea button {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	flex-shrink: 0;
+	gap: 7px;
+	color: inherit;
+	font: inherit;
+	cursor: pointer;
+	transition:
+		transform 0.18s,
+		background-color 0.18s,
+		box-shadow 0.18s;
+}
+.tea button:disabled {
+	opacity: 0.56;
+	cursor: default;
+}
+.tea button:active:not(:disabled) {
+	transform: scale(0.96);
+}
+.tea :focus-visible {
+	outline: 3px solid #ed8356;
+	outline-offset: 2px;
+}
+.tea svg {
+	flex: none;
+	display: block;
+}
+.tea .seaside {
+	position: absolute;
+	inset: 0;
+	z-index: -1;
+	background: #8cd9ed url("/assets/tea/kissa.webp") center/100% 100% no-repeat;
+}
+.dark .tea .seaside {
+	filter: brightness(0.44) saturate(0.87) hue-rotate(18deg);
+}
+.tea .conversation {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	grid-template-rows: auto minmax(0, 1fr) auto;
+	height: 100%;
+	width: clamp(680px, 56vw, 1020px);
+	max-width: calc(100% - 32px);
+	margin: auto;
+	padding: clamp(86px, 10.2dvh, 116px) 0 max(22px, 3.7dvh);
+	position: relative;
+	transition:
+		opacity 0.25s,
+		translate 0.3s;
+}
+.tea.landscape .conversation {
+	opacity: 0;
+	translate: 0 14px;
+	pointer-events: none;
+}
+.tea .tea-head,
+.tea .composer,
+.tea .ticket,
+.tea .quiet,
+.tea .back {
+	background: var(--paper);
+	border: 1px solid #fff8;
+	box-shadow: var(--shadow);
+}
+.tea .tea-head,
+.tea .composer {
+	z-index: 2;
+	border-radius: 25px;
+}
+.tea .tea-head,
+.tea .tools,
+.tea .switcher,
+.tea .write,
+.tea .byline,
+.tea .footnote,
+.tea .row-actions,
+.tea .feedback,
+.tea .quoting,
+.tea .dialog-head {
+	display: flex;
+	align-items: center;
+}
+.tea .tea-head {
+	padding: 10px 16px;
+	justify-content: space-between;
+	gap: 10px;
+}
+.tea button.mark {
+	gap: 10px;
+	font-size: 18px;
+	font-weight: 900;
+	letter-spacing: 0.06em;
+	line-height: 1.25;
+	color: var(--accent);
+	text-align: left;
+}
+.tea .mark small {
+	font-size: 9px;
+	letter-spacing: 0.21em;
+	display: block;
+	font-weight: 750;
+	margin-top: 2px;
+}
+.tea .switcher {
+	padding: 4px;
+	background: var(--wash);
+	border-radius: 20px;
+	gap: 2px;
+}
+.tea .switcher button {
+	border-radius: 16px;
+	height: 36px;
+	padding: 0 clamp(12px, 1.3vw, 24px);
+	font-size: 14px;
+	font-weight: 650;
+	white-space: nowrap;
+	color: var(--mute);
+}
+.tea .switcher .active,
+.tea .solid,
+.tea .send {
+	background: var(--solid);
+	color: white;
+	box-shadow: 0 2px 5px #09585226;
+}
+.tea .tools button,
+.tea .write button:not(.send),
+.tea .dialog-head button,
+.tea .row-actions button {
+	border-radius: 50%;
+	width: 38px;
+	height: 38px;
+}
+.tea .tools button:hover,
+.tea .write button:not(.send):hover,
+.tea .dialog-head button:hover,
+.tea .row-actions button:hover,
+.tea .faces button:hover,
+.tea .chosen,
+.tea .matches button:hover {
+	background: var(--wash);
+	color: var(--accent);
+}
+.tea .tools .radio-btn,
+.tea .mobile-cat {
+	display: none;
+}
+.tea .stage {
+	position: relative;
+	min-height: 0;
+	min-width: 0;
+}
+.tea .log {
+	overflow-x: hidden;
+	height: 100%;
+	overflow: auto;
+	overscroll-behavior: contain;
+	padding: 22px 9px 19px;
+	scrollbar-width: thin;
+	scrollbar-color: #fff9 transparent;
+	overflow-anchor: none;
+	scroll-padding-block: 18px;
+}
+.tea .log:focus-visible {
+	outline: 1px dashed #fff;
+	outline-offset: -2px;
+}
+.tea .log article {
+	display: flex;
+	gap: 13px;
+	align-items: flex-start;
+	margin: 0 0 16px;
+	position: relative;
+	border-radius: 16px;
+}
+.tea .log article:last-child {
+	margin: 0;
+}
+.tea .log article.grouped {
+	margin-top: -10px;
+}
+.tea .log article.mine {
+	flex-direction: row-reverse;
+}
+.tea .portrait {
+	margin-top: 3px;
+	border-radius: 50%;
+}
+.tea .grouped .portrait {
+	visibility: hidden;
+}
+.tea .bubble {
+	background: var(--bubble);
+	border-radius: 5px 20px 20px 20px;
+	box-shadow: var(--shadow);
+	padding: 10px 16px 12px;
+	max-width: min(76%, calc(100% - 136px));
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+.tea .mine .bubble {
+	border-radius: 20px 5px 20px 20px;
+	background: var(--self);
+}
+.tea .grouped .bubble {
+	border-radius: 16px;
+	padding-block: 9px;
+}
+.tea .log article:focus {
+	outline: none;
+}
+.tea .log article:focus .bubble {
+	box-shadow:
+		0 0 0 3px #ffb777,
+		var(--shadow);
+}
+.tea .byline {
+	gap: 9px;
+	margin-bottom: 4px;
+	font-size: 12px;
+	white-space: nowrap;
+	color: var(--mute);
+}
+.tea .byline b {
+	font-size: 13px;
+	max-width: 16em;
+}
+.dark .tea .byline b {
+	color: var(--accent) !important;
+}
+.tea .byline b,
+.tea .byline span,
+.tea .reference span,
+.tea .quoting span,
+.tea .matches span,
+.tea .matches small,
+.tea .footnote span {
+	overflow: hidden;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+}
+.tea .byline span {
+	font-size: 11px;
+	letter-spacing: 0.02em;
+	max-width: 13em;
+}
+.tea .byline time {
+	font-size: 11px;
+	margin-left: auto;
+	font-variant-numeric: tabular-nums;
+}
+.tea .body,
+.tea .excerpt {
+	line-height: 1.65;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	user-select: text;
+}
+.tea .body svg {
+	display: inline;
+	vertical-align: middle;
+}
+.tea .body a {
+	color: var(--accent);
+	text-decoration: underline;
+	text-underline-offset: 3px;
+}
+.tea .reference,
+.tea .quoting {
+	display: flex;
+	max-width: 100%;
+	font-size: 13px;
+	color: var(--mute);
+	gap: 6px;
+}
+.tea .reference {
+	justify-content: flex-start;
+	text-align: left;
+	background: var(--wash);
+	border-left: 3px solid var(--accent);
+	border-radius: 5px;
+	padding: 5px 9px;
+	margin: 6px 0;
+}
+.tea .row-actions {
+	opacity: 0;
+	align-self: center;
+	background: var(--paper);
+	border-radius: 24px;
+	padding: 2px;
+	box-shadow: var(--shadow);
+	transition: opacity 0.15s;
+}
+.tea article:hover .row-actions,
+.tea article:focus-within .row-actions {
+	opacity: 1;
+}
+.tea .row-actions button {
+	width: 30px;
+	height: 30px;
+	font-size: 11px;
+}
+.tea .date,
+.tea .latest,
+.tea .purr,
+.tea .tuner span,
+.tea .faces,
+.tea .feedback {
+	background: var(--paper);
+	box-shadow: var(--shadow);
+	border-radius: 24px;
+}
+.tea .date {
+	width: fit-content;
+	margin: 8px auto 19px;
+	padding: 4px 15px;
+	font-size: 12px;
+	font-weight: 600;
+}
+.tea .date:first-child {
+	margin-top: 0;
+}
+.tea .latest {
+	position: absolute;
+	bottom: 15px;
+	right: 12px;
+	padding: 9px 16px;
+	color: var(--accent);
+	font-size: 13px;
+	font-weight: 700;
+}
+.tea .quiet {
+	position: absolute;
+	top: 48%;
+	left: 50%;
+	translate: -50% -50%;
+	border-radius: 22px;
+	display: grid;
+	justify-items: center;
+	gap: 8px;
+	padding: 22px;
+	color: var(--mute);
+	font-size: 14px;
+	text-align: center;
+}
+.tea .quiet strong,
+.tea .quiet button {
+	color: var(--accent);
+	font-size: 16px;
+}
+.tea .composer {
+	padding: 12px 16px 9px;
+	position: relative;
+}
+.tea .write {
+	gap: 9px;
+}
+.tea .identity {
+	background: var(--wash);
+	color: var(--accent);
+}
+.tea textarea {
+	flex: 1;
+	min-width: 0;
+	min-height: 40px;
+	height: auto;
+	max-height: 18dvh;
+	field-sizing: content;
+	resize: none;
+	outline: 0;
+	line-height: 24px;
+	font-size: 16px;
+	padding: 8px 4px;
+	color: inherit;
+	background: transparent;
+}
+.tea textarea::placeholder,
+.tea .ticket input::placeholder {
+	color: var(--mute);
+}
+.tea .composer:focus-within {
+	box-shadow:
+		0 0 0 3px #fff8,
+		0 6px 20px #24576633;
+}
+.tea .send {
+	padding: 0 18px;
+	height: 42px;
+	font-size: 14px;
+	font-weight: 700;
+	border-radius: 17px;
+}
+.tea .send:hover:not(:disabled),
+.tea .solid:hover:not(:disabled) {
+	background: #32436c;
+}
+.tea .footnote {
+	margin: 6px 7px 0;
+	font-size: 11px;
+	justify-content: space-between;
+	color: var(--mute);
+	gap: 10px;
+}
+.tea .footnote i {
+	display: inline-block;
+	width: 7px;
+	height: 7px;
+	margin-right: 8px;
+	border-radius: 50%;
+	background: #36ad82;
+	vertical-align: 1px;
+}
+.tea .footnote .lost {
+	background: #e26648;
+}
+.tea .quoting {
+	padding: 4px 5px 8px;
+	border-bottom: 1px dashed #81919155;
+	margin-bottom: 6px;
+}
+.tea .quoting button {
+	margin-left: auto;
+}
+.tea .faces,
+.tea .feedback {
+	position: absolute;
+	bottom: calc(100% + 10px);
+	right: 0;
+	padding: 10px;
+}
+.tea .faces {
+	display: grid;
+	grid-template-columns: repeat(5, 1fr);
+}
+.tea .faces button {
+	width: 42px;
+	height: 40px;
+	font-size: 22px;
+	border-radius: 12px;
+}
+.tea .feedback {
+	gap: 14px;
+	font-size: 14px;
+	padding: 10px 16px;
+}
+.tea .catspot,
+.tea .tuner,
+.tea .back {
+	position: absolute;
+	border-radius: 20px;
+}
+.tea .catspot {
+	left: 4%;
+	bottom: 5%;
+	width: 18%;
+	height: 24%;
+	align-items: flex-start;
+}
+.tea .purr,
+.tea .snooze,
+.tea .tuner span {
+	position: absolute;
+	bottom: 100%;
+	white-space: nowrap;
+	font-size: 13px;
+	font-weight: 650;
+	padding: 7px 14px;
+}
+.tea .snooze {
+	right: 8%;
+	color: white;
+	font: bold 26px Georgia;
+	text-shadow: 1px 2px 4px #1b4c60aa;
+	rotate: -12deg;
+	animation: tea-sleep 4s ease-in-out infinite;
+}
+@keyframes tea-sleep {
+	50% {
+		translate: 3px -8px;
+		opacity: 0.7;
+	}
+}
+.tea .tuner {
+	right: 0;
+	bottom: 10%;
+	width: 12%;
+	height: 18%;
+}
+.tea .tuner span {
+	display: flex;
+	gap: 6px;
+	align-items: center;
+	right: 12%;
+	max-width: 15vw;
+	overflow: hidden;
+	bottom: 98%;
+}
+.tea .tuner span.playing {
+	background: var(--solid);
+	color: white;
+}
+.tea .back {
+	bottom: 6%;
+	left: 50%;
+	translate: -50%;
+	padding: 10px 19px;
+}
+.tea .ticket {
+	position: fixed;
+	inset: 0;
+	margin: auto;
+	width: min(390px, calc(100vw - 32px));
+	max-height: 85dvh;
+	overflow: auto;
+	overscroll-behavior: contain;
+	color: var(--ink);
+	padding: 24px;
+	border-radius: 25px;
+}
+.tea .ticket::backdrop {
+	background: #102d3c52;
+	backdrop-filter: blur(5px);
+}
+.tea .dialog-head {
+	justify-content: space-between;
+	margin-bottom: 12px;
+}
+.tea .ticket h2 {
+	font-size: 20px;
+	font-weight: 800;
+}
+.tea .ticket p {
+	margin: 10px 0 16px;
+	font-size: 14px;
+	color: var(--mute);
+	line-height: 1.65;
+	overflow-wrap: anywhere;
+}
+.tea .ticket form input,
+.tea .ticket > input {
+	border-radius: 14px;
+	color: inherit;
+	padding: 12px 15px;
+	width: 100%;
+	font-size: 16px;
+	background: var(--wash);
+}
+.tea .action {
+	width: 100%;
+	min-height: 43px;
+	background: var(--wash);
+	margin-top: 10px;
+	border-radius: 14px;
+	font-size: 15px;
+	font-weight: 650;
+}
+.tea .action.solid {
+	background: var(--solid);
+	color: white;
+}
+.tea .danger,
+.tea .ticket [role="alert"] {
+	color: #d4553e;
+}
+.tea .matches {
+	max-height: 46dvh;
+	overflow: auto;
+}
+.tea .matches button {
+	display: flex;
+	justify-content: flex-start;
+	gap: 12px;
+	width: 100%;
+	padding: 10px;
+	border-radius: 15px;
+	text-align: left;
+	font-size: 13px;
+}
+.tea .matches time {
+	margin-left: auto;
+	font-size: 11px;
+}
+.tea .matches small {
+	display: block;
+	color: var(--mute);
+	margin-top: 3px;
+	font-size: 13px;
+}
+.tea .excerpt {
+	max-height: 27vh;
+	overflow: auto;
+	margin: 14px 0;
+}
+
+@media (max-width: 1090px) {
+	.tea .conversation {
+		width: 72vw;
+		min-width: min(640px, 96vw);
+	}
+	.tea .seaside {
+		background-size: cover;
+	}
+	.tea .catspot,
+	.tea .tuner {
+		display: none;
+	}
+	.tea .mobile-cat,
+	.tea .tools .radio-btn {
+		display: inline-flex;
+	}
+	.tea button.mark {
+		font-size: 16px;
+	}
+	.tea .tools button {
+		width: 33px;
+	}
+}
+@media (max-width: 720px) {
+	.tea .conversation {
+		width: 100%;
+		max-width: 100%;
+		min-width: 0;
+		padding: 74px 10px max(10px, env(safe-area-inset-bottom));
+	}
+	.tea .seaside {
+		background-position: 14% center;
+	}
+	.tea .tea-head {
+		padding: 7px 8px;
+		border-radius: 20px;
+		gap: 3px;
+	}
+	.tea .mark span,
+	.tea .hint,
+	.tea .send span,
+	.tea .switcher svg {
+		display: none;
+	}
+
+	.tea .switcher {
+		padding: 3px;
+		gap: 0;
+		border-radius: 15px;
+	}
+	.tea .switcher button {
+		font-size: 13px;
+		padding: 0 10px;
+		height: 32px;
+		border-radius: 13px;
+	}
+	.tea .tools button {
+		width: 32px;
+		height: 34px;
+	}
+	.tea .log {
+		padding: 14px 4px;
+		scrollbar-width: none;
+	}
+	.tea .log article {
+		gap: 8px;
+		margin-bottom: 13px;
+	}
+	.tea .log article.grouped {
+		margin-top: -8px;
+	}
+	.tea .portrait svg {
+		width: 34px;
+		height: 34px;
+	}
+	.tea .bubble {
+		padding: 8px 12px;
+		max-width: calc(100% - 80px);
+		border-radius: 5px 16px 16px 16px;
+	}
+	.tea .byline {
+		gap: 6px;
+	}
+	.tea .row-actions {
+		opacity: 0.9;
+		background: var(--bubble);
+	}
+	.tea .row-actions button:first-child {
+		display: none;
+	}
+	.tea .row-actions button {
+		width: 26px;
+		height: 26px;
+	}
+	.tea .composer {
+		padding: 8px 10px;
+		border-radius: 21px;
+	}
+	.tea .write {
+		gap: 2px;
+	}
+	.tea .write button.send {
+		padding: 0;
+		width: 40px;
+		height: 40px;
+		border-radius: 15px;
+	}
+	.tea .footnote {
+		margin: 3px 5px 0;
+	}
+	.tea .quiet {
+		min-width: 230px;
+	}
+	.tea .mobile-cat {
+		max-width: 65%;
+		font-size: 12px;
+	}
+	.tea.landscape .seaside {
+		background-position: left center;
+	}
+	.tea.landscape .catspot {
+		display: flex;
+		width: 50%;
+		left: 12%;
+	}
+}
+@media (max-width: 385px) {
+	.tea .tools button {
+		width: 28px;
+	}
+	.tea .switcher button {
+		padding: 0 6px;
+		font-size: 12px;
+	}
+	.tea .tools button {
+		width: 26px;
+	}
+
+	.tea .tea-head {
+		padding-inline: 4px;
+	}
+}
+@media (max-height: 560px) {
+	.tea .conversation {
+		padding-block: 74px 6px;
+	}
+	.tea .tea-head,
+	.tea .composer {
+		padding-block: 4px;
+	}
+	.tea .footnote {
+		display: none;
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	.tea * {
+		animation: none !important;
+		transition: none !important;
+	}
+}
+
+/* The two enamel barrettes hold the instant print and the photo inside the notebook. */
+.tea .polaroid {
+	position: absolute;
+	top: 40%;
+	left: 11.5%;
+	translate: -50% -50%;
+	rotate: -7deg;
+	width: min(14vw, 25dvh, 240px);
+	display: flex;
+	flex-direction: column;
+	gap: 0;
+	padding: clamp(8px, 0.72vw, 13px) clamp(8px, 0.72vw, 13px) 4px;
+	border-radius: 3px;
+	background: #fffdf4;
+	box-shadow:
+		0 2px 1px #6b412652,
+		0 9px 22px #58300f42;
+	transition:
+		rotate 0.22s,
+		box-shadow 0.22s,
+		scale 0.22s;
+}
+.tea .polaroid:hover,
+.tea .polaroid:focus-visible {
+	rotate: -3deg;
+	scale: 1.04;
+	box-shadow: 0 8px 26px #44250752;
+}
+.tea .snap {
+	display: block;
+	width: 100%;
+	height: auto;
+	aspect-ratio: 1.28;
+	object-fit: cover;
+	object-position: 51% 57%;
+}
+.tea .autograph {
+	display: block;
+	width: 100%;
+	height: auto;
+	margin-top: 3px;
+}
+.tea .barrettes {
+	position: absolute;
+	top: 5%;
+	right: -8%;
+	rotate: 38deg;
+	width: 39%;
+	aspect-ratio: 3;
+	display: block;
+	pointer-events: none;
+	filter: drop-shadow(1px 2px 1px #48213d51);
+}
+.tea .barrettes::before,
+.tea .barrettes::after {
+	content: "";
+	display: block;
+	position: absolute;
+	width: 100%;
+	height: 30%;
+	top: 0;
+	background: #ffa3c4;
+	border: 1.5px solid #93466b;
+	border-radius: 999px;
+	box-shadow:
+		inset 0 1.5px #ffdae8,
+		inset 0 -2px #ef77a9;
+}
+.tea .barrettes::after {
+	top: 61%;
+	width: 88%;
+	left: 7%;
+}
+.tea .mark img {
+	width: 43px;
+	height: 43px;
+	border-radius: 50%;
+	object-fit: cover;
+	background: #fff6e7;
+	box-shadow: 0 0 0 2px #ffbd69;
+}
+.tea .mark em {
+	color: var(--tangerine);
+	font-style: normal;
+}
+.tea .mark small {
+	color: var(--mute);
+}
+.tea .mark {
+	padding-inline: 2px;
+}
+.tea .switcher .active {
+	background: var(--apricot);
+	box-shadow:
+		0 2px 4px #9e541326,
+		inset 0 1px #fff7;
+	color: #53361f;
+}
+.tea .switcher .active svg {
+	stroke-width: 2.4;
+}
+.tea .send {
+	background: var(--apricot);
+	color: #52321e;
+	box-shadow:
+		inset 0 1px 0 #fff6,
+		0 2px 4px #b6752926;
+}
+.tea .send:hover:not(:disabled) {
+	background: #ffab4e;
+}
+.tea .composer {
+	border-bottom: 4px solid var(--sailor);
+	box-shadow:
+		inset 0 -3px var(--paper),
+		inset 0 -5px var(--sailor),
+		var(--shadow);
+	padding-bottom: 14px;
+}
+.tea .composer:focus-within {
+	box-shadow:
+		inset 0 -3px var(--paper),
+		inset 0 -5px var(--sailor),
+		0 0 0 3px #ffcb88,
+		0 6px 20px #263f632a;
+}
+.tea .composer::before,
+.tea .composer::after {
+	content: "";
+	position: absolute;
+	background: #ff9cbc;
+	box-shadow:
+		inset 0 1px #ffcfe0,
+		inset 0 -1px #ea74a2,
+		0 1px 2px #92375126;
+	border: 1px solid #b2597b;
+	border-radius: 10px;
+	height: 6px;
+	width: 40px;
+	top: 0;
+	right: 9px;
+	rotate: 34deg;
+	pointer-events: none;
+}
+.tea .composer::after {
+	width: 34px;
+	top: 8px;
+	right: 1px;
+}
+.tea .ticket.consulting {
+	border-top: 6px solid var(--apricot);
+}
+.tea .consult .snapshot {
+	position: relative;
+	margin: 18px 0 14px;
+	rotate: -1.6deg;
+}
+.tea .snapshot img {
+	display: block;
+	width: 100%;
+	height: auto;
+	border-radius: 8px;
+}
+.tea .snapshot .barrettes {
+	width: 22%;
+	top: -3%;
+	right: -4%;
+}
+.tea .consult p {
+	font-size: 15px;
+	font-weight: 700;
+	color: var(--ink);
+	margin: 18px 0 12px;
+}
+.tea button.prompt-note {
+	width: 100%;
+	font-size: 14px;
+	text-align: left;
+	justify-content: flex-start;
+	gap: 10px;
+	padding: 11px 8px;
+	border-bottom: 1px dashed #8396b86e;
+	line-height: 1.6;
+}
+.tea button.prompt-note:hover {
+	background: var(--wash);
+	border-radius: 9px;
+}
+.tea .prompt-note span {
+	color: var(--tangerine);
+}
+.tea .consult small {
+	display: block;
+	color: var(--mute);
+	margin-top: 17px;
+	font-size: 12px;
+}
+.dark .tea .polaroid {
+	background: #f6ecdf;
+}
+.dark .tea .snap {
+	filter: brightness(0.86);
+}
+@media (max-width: 1090px), (max-height: 560px) {
+	.tea .polaroid {
+		display: none;
+	}
+}
+@media (max-width: 720px) {
+	.tea .mark img {
+		width: 32px;
+		height: 32px;
+	}
+	.tea .composer {
+		padding-bottom: 12px;
+	}
+	.tea .composer::before {
+		width: 28px;
+		right: 6px;
+		top: 0;
+		height: 5px;
+	}
+	.tea .composer::after {
+		width: 23px;
+		right: 2px;
+		top: 7px;
+		height: 5px;
+	}
+}
+@media (max-width: 385px) {
+	.tea .mark img {
+		width: 26px;
+		height: 26px;
+	}
+}
+
+.tea .topic-shortcut {
+	display: none;
+}
+@media (max-width: 1090px) {
+	.tea .topic-shortcut {
+		display: inline-flex;
+		gap: 4px;
+		color: var(--accent);
+		font-size: 12px;
+		font-weight: 700;
+		white-space: nowrap;
+	}
+	.tea .topic-shortcut b {
+		color: var(--tangerine);
+	}
+	.tea .mobile-cat {
+		margin-left: auto;
+	}
+	.tea .hint {
+		display: none;
+	}
+	.tea .footnote {
+		min-height: 22px;
+		gap: 8px;
+	}
+}
+@media (max-width: 720px) {
+	.tea .mark {
+		position: relative;
+	}
+	.tea .mark::after {
+		content: "";
+		position: absolute;
+		top: 0;
+		right: -1px;
+		height: 3px;
+		width: 15px;
+		border-radius: 6px;
+		background: #ffa4c2;
+		box-shadow: 0 4px #ffa4c2;
+		rotate: 37deg;
+		filter: drop-shadow(0 0 1px #8f3e68);
+	}
+	.tea .mobile-cat {
+		max-width: 47%;
+		line-height: 1.35;
+	}
+	.tea .footnote {
+		gap: 6px;
+	}
+}
+@media (max-width: 385px) {
+	.tea .footnote {
+		margin-inline: 1px;
+	}
+	.tea .mobile-cat svg {
+		display: none;
+	}
+}

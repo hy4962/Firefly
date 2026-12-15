@@ -1,8 +1,0 @@
-/* 聊天室样式统一入口（保持严格层叠顺序；支持 data-chat-theme / data-chat-layout 一键换肤与换壳） */
-@import "./chat/tokens.css";
-@import "./chat/layout.css";
-@import "./chat/window.css";
-@import "./chat/message.css";
-@import "./chat/music.css";
-@import "./chat/modals.css";
-@import "./chat/responsive.css";

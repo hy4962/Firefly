@@ -35,7 +35,7 @@ export const friendsConfig: FriendLink[] = [
 	},
 	{
 		title: "折腾进行时",
-		// 本站头像改用本地公共副本（2026-11-24 换新图），与茶室页本条目共用同一份文件，换头像时两边同步
+		// 本站头像改用本地公共副本（2026-11-24 换新图）
 		imgurl: "/assets/images/kirino.webp",
 		desc: "生命不息，折腾不止！",
 		siteurl: "https://www.9ll.uk",
