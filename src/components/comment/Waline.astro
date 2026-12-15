@@ -44,6 +44,26 @@ const config = {
 </div>
 
 <style is:global>
+  /* The avatar link follows the logout button and otherwise covers its hit area. */
+  #waline .wl-avatar .wl-logout-btn {
+    z-index: 2;
+    top: -8px;
+    right: -8px;
+    width: 24px;
+    height: 24px;
+    display: grid;
+    place-items: center;
+    border: 1px solid var(--wl-border-color, #dedede);
+    border-radius: 50%;
+    background: var(--wl-bg-color, white);
+    color: var(--wl-color, #38343f);
+    cursor: pointer;
+  }
+  #waline .wl-avatar .wl-logout-btn:hover,
+  #waline .wl-avatar .wl-logout-btn:focus-visible {
+    color: #bc3158;
+    background: #ffe3eb;
+  }
   /* 各分类表情数量不同，切换时面板布局会跟着变，下面逐项消除 */
 
   .wl-tab-wrapper {

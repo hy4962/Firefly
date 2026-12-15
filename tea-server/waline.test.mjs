@@ -6,6 +6,9 @@ import { syncBuiltinESMExports } from "node:module";
 test("Waline verifies identity, keeps Matrix IDs stable and syncs avatars", async (t) => {
   const files = new Map();
   const read = fs.readFileSync;
+  t.mock.method(fs, "readdirSync", () =>
+    [...files.keys()].map((f) => f.split("/").at(-1)),
+  );
   t.after(() => {
     t.mock.restoreAll();
     syncBuiltinESMExports();
@@ -51,12 +54,14 @@ test("Waline verifies identity, keeps Matrix IDs stable and syncs avatars", asyn
     else throw Error("Unexpected endpoint");
     return Response.json({});
   });
-  const { authenticate } = await import("./waline.mjs");
+  const { authenticate, isProfileAvatar } = await import("./waline.mjs");
   const signIn = () => authenticate("Bearer fixture-user", true, () => {});
   const [a, b] = await Promise.all([signIn(), signIn()]);
   assert.equal(registrations, 1);
   assert.equal(a.user, b.user);
   assert.equal(a.avatar, "mxc://example.org/photo");
+  assert.equal(isProfileAvatar(a.avatar), true);
+  assert.equal(isProfileAvatar("mxc://example.org/unrelated"), false);
   assert.deepEqual(changes[1], { avatar_url: a.avatar });
   account.display_name = "改名";
   account.avatar = "";
@@ -64,6 +69,7 @@ test("Waline verifies identity, keeps Matrix IDs stable and syncs avatars", asyn
   assert.equal(changed.user, a.user);
   assert.equal(changed.name, "改名");
   assert.deepEqual(changes.at(-1), { avatar_url: "" });
+  assert.equal(isProfileAvatar(a.avatar), false);
   account.objectId = 43;
   assert.notEqual((await signIn()).user, a.user);
   assert.doesNotMatch(

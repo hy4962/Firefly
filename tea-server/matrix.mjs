@@ -549,7 +549,7 @@ export async function readImage(stream) {
   return buffer;
 }
 const downloading = new Map();
-export async function download(uri) {
+export async function download(uri, isProfileAvatar) {
   if (
     !mxc(uri) ||
     (![...hearts.values()].some((entry) => entry.avatar === uri) &&
@@ -559,7 +559,8 @@ export async function download(uri) {
           [...r.events, ...r.pins].some(
             (e) => e.media === uri || e.parts?.some((p) => p.image === uri),
           ),
-      ))
+      ) &&
+      !isProfileAvatar?.(uri))
   )
     throw new Problem(404, "NOT_FOUND");
   return downloadFromMatrix(uri);

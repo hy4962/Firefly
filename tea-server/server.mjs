@@ -21,7 +21,7 @@ import {
 } from "./matrix.mjs";
 
 import { imageType } from "./content.mjs";
-import { authenticate } from "./waline.mjs";
+import { authenticate, isProfileAvatar } from "./waline.mjs";
 const origins = new Set(["https://www.0dm.cn", "https://0dm.cn"]);
 const expires = 30 * 86400;
 const cookie = "__Host-chiba";
@@ -128,7 +128,7 @@ async function handle(req, res) {
   );
   if (route === "GET /media") {
     limit("media:" + ip, 600, 60000);
-    const bytes = await download(url.searchParams.get("uri"));
+    const bytes = await download(url.searchParams.get("uri"), isProfileAvatar);
     res.setHeader("Content-Type", imageType(bytes));
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("Content-Security-Policy", "default-src 'none'; sandbox");

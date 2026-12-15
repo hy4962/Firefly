@@ -1,5 +1,11 @@
 import { createHash, randomBytes } from "node:crypto";
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  writeFileSync,
+} from "node:fs";
 import { mxc } from "./content.mjs";
 import {
   Problem,
@@ -12,6 +18,23 @@ import {
 const hash = (s) => createHash("sha256").update(s).digest("hex");
 const pending = new Map();
 const verified = new Map();
+const dir = "/state/waline/";
+let profileAvatars;
+// A blog comment may render before the reader visits chat or joins a room.
+export function isProfileAvatar(uri) {
+  if (!mxc(uri)) return false;
+  if (!profileAvatars) {
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    profileAvatars = new Map();
+    for (const id of readdirSync(dir)) {
+      if (!/^[a-f0-9]{64}$/.test(id)) continue;
+      const file = dir + id;
+      const { avatar } = JSON.parse(readFileSync(file, "utf8"));
+      if (avatar) profileAvatars.set(file, avatar);
+    }
+  }
+  return [...profileAvatars.values()].includes(uri);
+}
 const avatars = new Set([
   "seccdn.libravatar.org",
   "cdn.libravatar.org",
@@ -100,6 +123,8 @@ async function bind(file, account, onRegister) {
   if (JSON.stringify(old) !== JSON.stringify(next)) {
     writeFileSync(file + ".tmp", JSON.stringify(next), { mode: 0o600 });
     renameSync(file + ".tmp", file);
+    if (next.avatar) profileAvatars?.set(file, next.avatar);
+    else profileAvatars?.delete(file);
   }
   return { user: old.user, name, avatar: next.avatar, waline: true };
 }
@@ -128,7 +153,6 @@ export async function authenticate(header, refresh, onRegister) {
     verified.delete(key);
     throw new Problem(401, "WALINE_EXPIRED");
   }
-  const dir = "/state/waline/";
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const file = dir + hash(String(data.objectId));
   if (!pending.has(file))
