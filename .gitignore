@@ -92,3 +92,6 @@ package/
 /.tmp/
 /page_elements_*.txt
 /page_text_*.txt
+
+# 高清相册原图仅在 archive/gallery-originals 分支维护；线上使用 public/gallery/
+/gallery-originals/
