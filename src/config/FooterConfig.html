@@ -2339,56 +2339,35 @@
 	}
 </style>
 
-<style>
-	/* ===== Apple Liquid Glass 导航栏（岛式三段胶囊）=====
-	   视觉与结构对齐 muyudada.dpdns.org 的液态玻璃方案：外壳完全透明，
-	   三座独立玻璃岛（站点名 / 菜单 / 工具）浮在壁纸上。
-	   每座岛的本体只负责底色、1.5px 白圈内衬、投影；
-	   磨砂 + 折射全部下沉到 ::before —— 本体一旦带 backdrop-filter 就会成为
-	   backdrop root，岛内搜索面板、主题面板的毛玻璃就采不到真实背景了。
-	   上游 Navbar.astro / DropdownMenu.astro / navbar.css 一个字节没动，
-	   全部走页脚注入的未分层 CSS（未分层 > @layer，天然压过 utilities）。 */
-	html body #navbar {
-		/* 岛（参数与参考站一致，可用 localStorage 覆盖） */
-		--ff-island-bg: color-mix(in oklch, var(--card-bg) 30%, transparent);
-		--ff-island-pill: color-mix(in oklch, var(--card-bg) 42%, transparent);
-		/* 三座岛共用同一个高度基准；岛内按钮/高光再减去 0.5rem 的上下留白。
-		   统一放这里，避免上游 h-13 / h-11 等工具类在某个状态下只把其中一座撑高。 */
-		--ff-island-height: 3rem;
-		--ff-island-inner-height: 2.5rem;
-		/* 当前项 / hover 的那枚抬起的胶囊：比岛亮一档，暗色下比岛再亮一点 */
-		--ff-hl-bg: rgba(255, 255, 255, 0.46);
-		--ff-hl-ring: rgba(255, 255, 255, 0.85);
-		--ff-island-ring: rgba(255, 255, 255, 0.5);
-		--ff-island-shadow: 0 2px 8px rgba(0, 0, 0, 0.22);
-		--ff-island-fg: var(--deep-text);
-		--ff-island-muted: color-mix(in oklch, var(--deep-text) 88%, transparent);
-		--ff-glass-shine: rgba(255, 255, 255, 0.35);
-		/* 外壳不再需要主题那条「1px 高光 + 1px 暗线」的描边：
-		   它靠 CSS 变量画，直接把这俩变量置空比跟主题规则抢优先级稳 */
+<style id="ff-liquid-glass">
+	/* The glass surface, its translucent backing and interaction lenses are
+	   separate layers. Only the surface samples/refracts the scene behind it. */
+	#navbar {
+		--ff-glass-height: 3rem;
+		--ff-glass-inner: 2.5rem;
+		--ff-glass-blur: 3px;
+		--ff-glass-tint: color-mix(in oklch, var(--card-bg) 26%, transparent);
+		--ff-glass-edge: rgb(255 255 255 / .52);
+		--ff-glass-ink: var(--deep-text, #20202a);
+		--ff-glass-pill: color-mix(in oklch, var(--card-bg) 44%, transparent);
+		--ff-glass-panel: color-mix(in oklch, var(--card-bg) 30%, transparent);
+		--ff-glass-float: color-mix(in oklch, var(--card-bg) 57%, transparent);
+		--ff-glass-shadow: inset 0 0 0 1.5px var(--ff-glass-edge), 0 2px 8px rgb(0 0 0 / .22);
+		--ff-glass-bounce: cubic-bezier(.22,1.86,.36,1);
 		--navbar-glass-highlight: transparent;
 		--navbar-glass-hairline: transparent;
 		border-radius: 0 !important;
 		box-shadow: none !important;
+		margin-top: .75rem;
 	}
-
-	/* 玻璃参数由页脚脚本按 localStorage 写到 :root；
-	   这里的值只是脚本没跑时的兜底 */
-	:root {
-		--ff-lg-blur: 4px;
-		--ff-lg-panel-blur: 8px;
+	html.dark #navbar {
+		--ff-glass-edge: rgb(255 255 255 / .29);
+		--ff-glass-ink: #f2f3fa;
+		--ff-glass-tint: color-mix(in oklch, var(--card-bg) 35%, transparent);
+		--ff-glass-pill: rgb(255 255 255 / .17);
+		--ff-glass-panel: color-mix(in oklch,var(--card-bg) 43%,transparent);
+		--ff-glass-float: color-mix(in oklch,var(--card-bg) 70%,transparent);
 	}
-
-	html.dark body #navbar {
-		--ff-island-ring: rgba(255, 255, 255, 0.28);
-		--ff-hl-bg: rgba(255, 255, 255, 0.14);
-		--ff-hl-ring: rgba(255, 255, 255, 0.4);
-		--ff-island-fg: oklch(0.95 0.01 var(--hue));
-		--ff-island-muted: color-mix(in oklch, var(--ff-island-fg) 86%, transparent);
-		--ff-glass-shine: rgba(255, 255, 255, 0.08);
-	}
-
-	/* 外壳：只留定位与高度，所有视觉交给三座岛 */
 	html body #navbar[data-transparent-mode] > div:first-of-type {
 		height: 4.5rem !important;
 		min-height: 4.5rem !important;
@@ -2401,86 +2380,107 @@
 		-webkit-backdrop-filter: none !important;
 		overflow: visible !important;
 	}
-
-	html body #navbar[data-transparent-mode] > div:first-of-type::before {
-		content: none !important;
-	}
-
+	html body #navbar[data-transparent-mode] > div:first-of-type::before { content: none !important; }
 	html body #navbar[data-transparent-mode] > div:first-of-type > div:first-child {
-		grid-template-columns: auto minmax(0, 1fr) auto !important;
-		gap: 0.5rem;
+		grid-template-columns: auto minmax(0,1fr) auto !important;
+		gap: .5rem;
 		width: 100% !important;
-		max-width: none !important;
 		height: 100% !important;
+		max-width: none !important;
 		padding-inline: 0 !important;
 	}
-
-	/* ---------- 三座岛的本体 ---------- */
-	html body #navbar[data-transparent-mode] > div > div:first-child > :is(a:first-child, div:nth-child(2), div:nth-child(3)) {
+	html body #navbar[data-transparent-mode] > div > div:first-child > :is(a:first-child,div:nth-child(2),div:nth-child(3)) {
 		position: relative !important;
+		z-index: 0;
 		box-sizing: border-box !important;
-		height: var(--ff-island-height) !important;
-		min-height: var(--ff-island-height) !important;
+		height: var(--ff-glass-height) !important;
+		min-height: var(--ff-glass-height) !important;
 		border: 0 !important;
 		border-radius: 9999px !important;
-		background: var(--ff-island-bg) !important;
-		box-shadow:
-			inset 0 0 0 1.5px var(--ff-island-ring),
-			var(--ff-island-shadow) !important;
-		/* 玻璃只在 ::before，本体不许有滤镜 */
+		background: transparent !important;
+		box-shadow: none !important;
 		backdrop-filter: none !important;
 		-webkit-backdrop-filter: none !important;
 		overflow: visible !important;
-		transition:
-			background-color 0.36s cubic-bezier(0.22, 1, 0.36, 1),
-			box-shadow 0.36s cubic-bezier(0.22, 1, 0.36, 1);
 	}
-
-	/* ---------- 玻璃层 ---------- */
-	html body #navbar[data-transparent-mode] > div > div:first-child > :is(a:first-child, div:nth-child(2), div:nth-child(3))::before {
+	/* Use a smooth, strong displacement AFTER background sampling. This creates
+	   obvious wavy optical edges instead of a background with a slight blur.
+	   The base ring is never displaced; the contents never scale with the shell. */
+	html body #navbar[data-transparent-mode] > div > div:first-child > :is(a:first-child,div:nth-child(2),div:nth-child(3))::before {
 		content: "" !important;
 		position: absolute;
 		inset: 0;
 		z-index: -1;
 		border-radius: inherit;
 		pointer-events: none;
-		backdrop-filter: blur(var(--ff-lg-blur)) saturate(1.6);
-		-webkit-backdrop-filter: blur(var(--ff-lg-blur)) saturate(1.6);
-		/* 位移会把像素推到圆角外，滤镜链末端再裁一次 */
-		clip-path: inset(0 round 9999px);
-		will-change: backdrop-filter;
+		background: transparent;
+		-webkit-backdrop-filter: blur(var(--ff-glass-blur)) saturate(1.6);
+		backdrop-filter: blur(var(--ff-glass-blur)) saturate(1.6);
+		transform-origin: center;
+		scale: 1;
+		transition: scale .46s var(--ff-glass-bounce);
 	}
-
-	/* 折射总开关：没有玻璃面（blur:0）或折射强度 0 时只留普通毛玻璃 */
-	html[data-glass-distortion="on"] body #navbar[data-transparent-mode] > div > div:first-child > :is(a:first-child, div:nth-child(2), div:nth-child(3))::before {
-		filter: url(#navbar-glass-distortion);
+	html[data-ff-refraction="on"] body #navbar[data-transparent-mode] > div > div:first-child > :is(a:first-child,div:nth-child(2),div:nth-child(3))::before { filter: url(#ff-liquid-refraction); }
+	html body #navbar[data-transparent-mode] > div > div:first-child > :is(a:first-child,div:nth-child(2),div:nth-child(3))::after {
+		content: "" !important;
+		position: absolute;
+		inset: 0;
+		z-index: -2;
+		pointer-events: none;
+		border-radius: inherit;
+		background: var(--ff-glass-tint) !important;
+		box-shadow: var(--ff-glass-shadow);
+		transform-origin: center;
+		scale: 1;
+		transition: scale .46s var(--ff-glass-bounce), background-color .36s ease, box-shadow .36s ease;
 	}
-
-	/* ---------- 站点名岛 ---------- */
+	@media (hover:hover) and (pointer:fine) {
+		html body #navbar[data-transparent-mode] > div > div:first-child > :is(a:first-child,div:nth-child(2),div:nth-child(3)):is(:hover,:focus-within)::before,
+		html body #navbar[data-transparent-mode] > div > div:first-child > :is(a:first-child,div:nth-child(2),div:nth-child(3)):is(:hover,:focus-within)::after { scale: 1.07; }
+	}
+	html body #navbar[data-transparent-mode] > div > div:first-child > :is(a:first-child,div:nth-child(2),div:nth-child(3)):is(:active,[data-ff-pressed])::before,
+	html body #navbar[data-transparent-mode] > div > div:first-child > :is(a:first-child,div:nth-child(2),div:nth-child(3)):is(:active,[data-ff-pressed])::after { scale: 1.115; }
 	html body #navbar[data-transparent-mode] > div > div:first-child > a:first-child {
 		display: inline-flex !important;
 		align-items: center;
 		justify-self: start;
+		min-width: 6.6rem;
 		width: auto !important;
-		padding: 0 0.8rem !important;
-		color: var(--ff-island-fg) !important;
-		font-weight: 750;
+		padding: 0 .85rem !important;
 		white-space: nowrap;
+		scale: none !important;
 	}
-
-	/* btn-plain 自带的 hover 底盘会在玻璃上叠出第二层色块 */
-	html body #navbar[data-transparent-mode] > div > div:first-child > a:first-child::after {
-		content: none !important;
-	}
-
 	html body #navbar[data-transparent-mode] > div > div:first-child > a:first-child > div {
-		gap: 0.4rem;
-		height: var(--ff-island-inner-height);
-		/* 与菜单项（2.5rem / 0.92rem）、工具按钮（2.5rem）统一视觉尺寸 */
-		font-size: 0.95rem;
+		position: relative;
+		z-index: 1;
+		gap: .35rem;
+		height: var(--ff-glass-inner);
+		font-size: .96rem;
+		color: var(--ff-glass-ink);
+		font-weight: 750;
 	}
-
-	/* ---------- 菜单岛 ---------- */
+	/* A single moving lens is reused in each region (main menu, toolbar,
+	   dropdown). Position, width and height transition independently so a
+	   wide item naturally stretches the liquid highlight. */
+	html body #navbar .ff-liquid-indicator {
+		position: absolute;
+		left: 0;
+		top: 0;
+		z-index: 0;
+		width: 0;
+		height: 0;
+		opacity: 0;
+		border-radius: 9999px;
+		pointer-events: none;
+		transform: translate3d(0,0,0);
+		background: var(--ff-glass-pill);
+		box-shadow: inset 0 0 0 1px var(--ff-glass-edge), inset 0 1px 1px rgb(255 255 255 / .21);
+		transition: opacity .14s ease;
+	}
+	html body #navbar .ff-liquid-indicator[data-ready] {
+		transition: transform .48s cubic-bezier(.2,1.38,.36,1), width .4s cubic-bezier(.23,1.43,.36,1), height .4s cubic-bezier(.23,1.43,.36,1), opacity .14s ease;
+	}
+	html body #navbar .ff-liquid-indicator[data-snap] { transition: none !important; }
 	@media (min-width: 1024px) {
 		html body #navbar[data-transparent-mode] > div > div:first-child > div:nth-child(2) {
 			display: flex !important;
@@ -2488,560 +2488,270 @@
 			justify-self: center;
 			width: fit-content;
 			max-width: 100%;
-			padding: 0 0.3rem;
+			gap: .125rem;
+			padding: 0 .45rem;
 		}
-
-		/* 滑动高光（脚本注入）：当前/hover 项背后那枚浅色胶囊 */
-		html body #navbar[data-transparent-mode] > div > div:first-child > div:nth-child(2) > .ff-nav-hl {
-			position: absolute;
-			top: 0;
-			left: 0;
-			z-index: 0;
-			width: 0;
-			height: var(--ff-island-inner-height);
-			border-radius: 9999px;
-			background: var(--ff-hl-bg);
-			backdrop-filter: blur(2px) saturate(1.4);
-			-webkit-backdrop-filter: blur(2px) saturate(1.4);
-			box-shadow:
-				inset 0 0 0 1.5px var(--ff-hl-ring),
-				0 2px 6px rgba(0, 0, 0, 0.12);
-			opacity: 0;
-			pointer-events: none;
-			transform: translate3d(0, 0, 0);
-		}
-
-		html body #navbar[data-transparent-mode] > div > div:first-child > div:nth-child(2) > .ff-nav-hl[data-ready="true"] {
-			transition:
-				transform 560ms cubic-bezier(0.2, 1.45, 0.45, 1),
-				width 420ms cubic-bezier(0.2, 1.45, 0.45, 1),
-				opacity 140ms ease;
-		}
-
-		html body #navbar[data-transparent-mode] > div > div:first-child > div:nth-child(2) > .dropdown-container {
-			z-index: 1;
-			flex: 0 0 auto;
-		}
-
-		html body #navbar[data-transparent-mode] > div > div:first-child > div:nth-child(2) .dropdown-container > a,
-		html body #navbar[data-transparent-mode] > div > div:first-child > div:nth-child(2) .dropdown-container > button {
+		html body #navbar[data-transparent-mode] > div > div:first-child > div:nth-child(2) > .dropdown-container { z-index: 1; flex: 0 0 auto; margin: 0 !important; }
+		html body #navbar[data-transparent-mode] > div > div:first-child > div:nth-child(2) .dropdown-container > :is(a,button) {
 			display: inline-flex !important;
 			align-items: center;
 			justify-content: center;
-			height: var(--ff-island-inner-height) !important;
-			min-height: var(--ff-island-inner-height) !important;
-			padding: 0 0.7rem !important;
+			height: var(--ff-glass-inner) !important;
+			min-height: var(--ff-glass-inner) !important;
+			padding: 0 .66rem !important;
 			border: 0 !important;
 			border-radius: 9999px !important;
 			background: transparent !important;
 			box-shadow: none !important;
-			color: var(--ff-island-muted) !important;
-			font-size: 0.92rem;
-			font-weight: 600;
-			white-space: nowrap;
-			transition: color 0.18s ease;
-		}
-
-		/* 有下拉箭头的项要留出右侧空间（上游 pr-8 被上面的 padding 覆盖） */
-		html body #navbar[data-transparent-mode] > div > div:first-child > div:nth-child(2) .dropdown-container > button {
-			padding-right: 1.9rem !important;
-		}
-
-		html body #navbar[data-transparent-mode] > div > div:first-child > div:nth-child(2) .dropdown-container > a::before,
-		html body #navbar[data-transparent-mode] > div > div:first-child > div:nth-child(2) .dropdown-container > a::after,
-		html body #navbar[data-transparent-mode] > div > div:first-child > div:nth-child(2) .dropdown-container > button::before,
-		html body #navbar[data-transparent-mode] > div > div:first-child > div:nth-child(2) .dropdown-container > button::after {
-			content: none !important;
-		}
-
-		html body #navbar[data-transparent-mode] > div > div:first-child > div:nth-child(2) .dropdown-container > a > div,
-		html body #navbar[data-transparent-mode] > div > div:first-child > div:nth-child(2) .dropdown-container > button > div {
-			display: inline-flex;
-			align-items: center;
-			gap: 0.3rem;
-			white-space: nowrap;
-		}
-
-		/* 高光未接管时（脚本没跑）退化成纯 CSS 的 hover / 当前项胶囊 */
-		html body #navbar[data-transparent-mode] > div > div:first-child > div:nth-child(2):not(.ff-nav-hl-on) .dropdown-container > a:hover,
-		html body #navbar[data-transparent-mode] > div > div:first-child > div:nth-child(2):not(.ff-nav-hl-on) .dropdown-container > button:hover,
-		html body #navbar[data-transparent-mode] > div > div:first-child > div:nth-child(2):not(.ff-nav-hl-on) .dropdown-container > a.ff-np-active,
-		html body #navbar[data-transparent-mode] > div > div:first-child > div:nth-child(2):not(.ff-nav-hl-on) .dropdown-container > button.ff-np-active {
-			background: var(--ff-hl-bg) !important;
-			box-shadow:
-				inset 0 0 0 1.5px var(--ff-hl-ring),
-				0 2px 6px rgba(0, 0, 0, 0.12) !important;
-		}
-
-		html body #navbar[data-transparent-mode] > div > div:first-child > div:nth-child(2) .dropdown-container > a:hover,
-		html body #navbar[data-transparent-mode] > div > div:first-child > div:nth-child(2) .dropdown-container > button:hover,
-		html body #navbar[data-transparent-mode] > div > div:first-child > div:nth-child(2) .dropdown-container > a.ff-np-active,
-		html body #navbar[data-transparent-mode] > div > div:first-child > div:nth-child(2) .dropdown-container > button.ff-np-active {
-			color: var(--ff-island-fg) !important;
-		}
-
-		html body #navbar[data-transparent-mode] > div > div:first-child > div:nth-child(2) .dropdown-container > a.ff-np-active,
-		html body #navbar[data-transparent-mode] > div > div:first-child > div:nth-child(2) .dropdown-container > button.ff-np-active {
-			color: var(--primary) !important;
+			color: var(--ff-glass-ink) !important;
+			font-size: .94rem;
 			font-weight: 700;
+			white-space: nowrap;
+			transition: color .18s ease, scale .36s cubic-bezier(.33,1.55,.65,1);
 		}
-
-		/* 「低价米饭」入口：保留主题色文字强调 */
-		html body #navbar[data-transparent-mode] > div > div:first-child > div:nth-child(2) .dropdown-container > a[href="https://sukiai.cn/"] {
-			color: var(--primary) !important;
-			font-weight: 700;
-		}
-
-		/* 顶级项图标：本站一级菜单较多，加上图标就超出可用列宽，
-		   所以顶栏一律不显示图标，只留文字；下拉面板里的图标照旧 */
-
-		/* 本站一级菜单 10 项，列宽一旦吃紧就得缩排，否则会顶到工具岛上 */
+		html body #navbar[data-transparent-mode] > div > div:first-child > div:nth-child(2) .dropdown-container > button { padding-right: 1.65rem !important; }
+		html body #navbar[data-transparent-mode] > div > div:first-child > div:nth-child(2) .dropdown-container > :is(a,button)::before,
+		html body #navbar[data-transparent-mode] > div > div:first-child > div:nth-child(2) .dropdown-container > :is(a,button)::after { content: none !important; }
+		html body #navbar[data-transparent-mode] > div > div:first-child > div:nth-child(2) .dropdown-container > :is(a,button) > div { display: inline-flex; align-items: center; gap: .3rem; white-space: nowrap; }
+		html body #navbar[data-transparent-mode] > div > div:first-child > div:nth-child(2) .dropdown-container > :is(a,button) > div > .navbar-icon { display: inline-block !important; width: 1.1em; height: 1.1em; margin-right: 0 !important; }
+		html body #navbar[data-transparent-mode] > div > div:first-child > div:nth-child(2) .dropdown-container > :is(a,button):is(:hover,:focus-visible,.ff-liquid-target) { color: var(--primary) !important; }
+		html body #navbar .ff-liquid-menu .dropdown-container > :is(a,button):active { scale: .95; }
+		html body #navbar[data-transparent-mode] > div > div:first-child > div:nth-child(2) .dropdown-container > a[href="https://sukiai.cn/"] { color: #854900 !important; }
+		html.dark body #navbar[data-transparent-mode] > div > div:first-child > div:nth-child(2) .dropdown-container > a[href="https://sukiai.cn/"] { color: #ffd394 !important; }
+		html body #navbar .ff-liquid-menu[data-liquid-ready] .dropdown-container > :is(a,button):is(:hover,:focus-visible) { background: transparent !important; box-shadow: none !important; }
+		html body #navbar #nav-menu-switch { display: none !important; }
 		@media (max-width: 1399px) {
-			html body #navbar[data-transparent-mode] > div > div:first-child > div:nth-child(2) .dropdown-container > a,
-			html body #navbar[data-transparent-mode] > div > div:first-child > div:nth-child(2) .dropdown-container > button {
-				padding-inline: 0.58rem !important;
-				font-size: 0.875rem;
-			}
-
-			html body #navbar[data-transparent-mode] > div > div:first-child > div:nth-child(2) .dropdown-container > button {
-				padding-right: 1.75rem !important;
-			}
+			html body #navbar[data-transparent-mode] > div > div:first-child > div:nth-child(2) .dropdown-container > :is(a,button) { padding-inline: .45rem !important; font-size: .88rem; }
+			html body #navbar[data-transparent-mode] > div > div:first-child > div:nth-child(2) .dropdown-container > button { padding-right: 1.45rem !important; }
 		}
-
-		/* 1024–1151：再紧一档，并收掉下拉箭头（悬停/聚焦照常展开） */
-		@media (max-width: 1151px) {
-			html body #navbar[data-transparent-mode] > div > div:first-child > div:nth-child(2) .dropdown-container > a,
-			html body #navbar[data-transparent-mode] > div > div:first-child > div:nth-child(2) .dropdown-container > button {
-				padding-inline: 0.4rem !important;
-				font-size: 0.84rem;
-			}
-
-			html body #navbar[data-transparent-mode] > div > div:first-child > div:nth-child(2) .dropdown-container > button {
-				padding-right: 0.4rem !important;
-			}
-
-			html body #navbar[data-transparent-mode] > div > div:first-child > div:nth-child(2) .dropdown-arrow {
-				display: none !important;
-			}
+		@media (max-width: 1199px) {
+			html body #navbar[data-transparent-mode] > div > div:first-child > div:nth-child(2) .dropdown-container > :is(a,button) > div > .navbar-icon { display: none !important; }
+			html body #navbar[data-transparent-mode] > div > div:first-child > div:nth-child(2) .dropdown-container > :is(a,button) { padding-inline: .36rem !important; font-size: .83rem; }
+			html body #navbar[data-transparent-mode] > div > div:first-child > div:nth-child(2) .dropdown-arrow { display: none !important; }
+			html body #navbar[data-transparent-mode] > div > div:first-child > div:nth-child(2) .dropdown-container > button { padding-right: .36rem !important; }
 		}
 	}
-
-	/* ---------- 工具岛 ---------- */
 	html body #navbar[data-transparent-mode] > div > div:first-child > div:nth-child(3) {
 		display: flex !important;
 		align-items: center;
 		justify-self: end;
 		gap: 0;
 		min-width: 0;
-		padding: 0 0.3rem;
+		padding: 0 .33rem;
 	}
-
-	html body #navbar #music-player-switch,
-	html body #navbar #bg-player-toggle,
-	html body #navbar #display-settings-switch,
-	html body #navbar #nav-menu-switch,
-	html body #navbar #search-switch,
-	html body #navbar #scheme-switch {
+	html body #navbar :is(#music-player-switch,#bg-player-toggle,#display-settings-switch,#nav-menu-switch,#search-switch,#scheme-switch) {
 		position: relative;
 		z-index: 1;
-		display: inline-flex !important;
 		align-items: center;
 		justify-content: center;
-		/* 主题按钮被上游 <div class="z-50"> 包了一层 46px 行盒，
-		   默认按基线靠上，会比同排按钮高 3px；middle 让三岛内容真正齐平 */
 		vertical-align: middle !important;
 		flex: 0 0 2.5rem;
 		width: 2.5rem !important;
-		height: var(--ff-island-inner-height) !important;
+		height: var(--ff-glass-inner) !important;
 		padding: 0 !important;
 		border: 0 !important;
 		border-radius: 9999px !important;
 		background: transparent !important;
 		box-shadow: none !important;
-		color: var(--ff-island-muted) !important;
-		transition: background-color 0.2s ease, box-shadow 0.2s ease, color 0.2s ease;
+		color: var(--ff-glass-ink) !important;
+		transition: color .18s ease, scale .36s cubic-bezier(.33,1.55,.65,1);
 	}
-
-	html body #navbar #music-player-switch::before,
-	html body #navbar #music-player-switch::after,
-	html body #navbar #bg-player-toggle::before,
-	html body #navbar #bg-player-toggle::after,
-	html body #navbar #display-settings-switch::before,
-	html body #navbar #display-settings-switch::after,
-	html body #navbar #nav-menu-switch::before,
-	html body #navbar #nav-menu-switch::after,
-	html body #navbar #search-switch::before,
-	html body #navbar #search-switch::after,
-	html body #navbar #scheme-switch::before,
-	html body #navbar #scheme-switch::after {
-		content: none !important;
-	}
-
-	html body #navbar #music-player-switch:hover,
-	html body #navbar #bg-player-toggle:hover,
-	html body #navbar #display-settings-switch:hover,
-	html body #navbar #nav-menu-switch:hover,
-	html body #navbar #search-switch:hover,
-	html body #navbar #scheme-switch:hover,
-	html body #navbar #scheme-switch:focus-visible {
-		background: var(--ff-island-pill) !important;
-		box-shadow: inset 0 0 0 1.5px var(--ff-island-ring) !important;
-		color: var(--ff-island-fg) !important;
-	}
-
-	/* 面板原先相对外壳（#navbar > div）定位；工具岛现在成了定位包含块，
-	   锚点从外壳顶下移到岛顶，这里补回来，让面板落在岛下沿 8px 处 */
-	html body #navbar > div > div:first-child > div:nth-child(3) #search-panel {
-		top: 3.5rem !important;
-	}
-
-	html body #navbar > div > div:first-child > div:nth-child(3) #theme-mode-panel {
-		top: 3.75rem !important;
-	}
-
-	/* 搜索框：默认融入岛底，hover / 聚焦才浮起一枚磨砂药丸 */
+	html body #navbar :is(#music-player-switch,#bg-player-toggle,#display-settings-switch,#nav-menu-switch,#search-switch,#scheme-switch)::before,
+	html body #navbar :is(#music-player-switch,#bg-player-toggle,#display-settings-switch,#nav-menu-switch,#search-switch,#scheme-switch)::after { content: none !important; }
+	html body #navbar :is(#music-player-switch,#bg-player-toggle,#display-settings-switch,#nav-menu-switch,#search-switch,#scheme-switch):active { scale: .9; }
+	html body #navbar .ff-liquid-tools[data-liquid-ready] :is(#music-player-switch,#bg-player-toggle,#display-settings-switch,#nav-menu-switch,#search-switch,#scheme-switch):is(:hover,:focus-visible,[aria-expanded="true"]) { background: transparent !important; box-shadow: none !important; color: var(--primary) !important; }
+	html body #navbar > div > div:first-child > div:nth-child(3) #search-panel { top: 3.75rem !important; }
+	html body #navbar > div > div:first-child > div:nth-child(3) #theme-mode-panel { top: 4rem !important; }
 	html body #navbar #search-bar {
 		position: relative;
 		z-index: 1;
 		width: auto !important;
-		height: var(--ff-island-inner-height) !important;
+		height: var(--ff-glass-inner) !important;
 		margin-right: 0 !important;
-		padding-right: 0.2rem !important;
+		padding-right: .2rem !important;
 		border: 0 !important;
 		border-radius: 9999px !important;
 		background: transparent !important;
 		box-shadow: none !important;
-		transition: background-color 0.2s ease, box-shadow 0.2s ease;
 	}
-
-	html body #navbar #search-bar:hover,
-	html body #navbar #search-bar:focus-within {
-		background: var(--ff-island-pill) !important;
-		box-shadow: inset 0 0 0 1.5px var(--ff-island-ring) !important;
-	}
-
-	html body #navbar #search-input-desktop {
-		width: 7.5rem !important;
-		color: var(--ff-island-muted) !important;
-	}
-
-	html body #navbar #search-input-desktop:focus {
-		width: 10rem !important;
-	}
-
-	/* ---------- 全透明阶段：整岛隐身（没有玻璃面就别折射） ---------- */
-	html[data-has-wallpaper] #navbar[data-transparent-mode="semifull"]:not(.scrolled) > div > div:first-child > :is(a:first-child, div:nth-child(2), div:nth-child(3)),
-	html[data-wallpaper-mode="fullscreen"] #navbar[data-transparent-mode="semifull"]:not(.scrolled) > div > div:first-child > :is(a:first-child, div:nth-child(2), div:nth-child(3)),
-	.is-page-transitioning[data-has-wallpaper] #navbar[data-transparent-mode="semifull"]:not(.scrolled) > div > div:first-child > :is(a:first-child, div:nth-child(2), div:nth-child(3)) {
-		background: transparent !important;
-		box-shadow: none !important;
-	}
-
-	html[data-has-wallpaper] #navbar[data-transparent-mode="semifull"]:not(.scrolled) > div > div:first-child > :is(a:first-child, div:nth-child(2), div:nth-child(3))::before,
-	html[data-wallpaper-mode="fullscreen"] #navbar[data-transparent-mode="semifull"]:not(.scrolled) > div > div:first-child > :is(a:first-child, div:nth-child(2), div:nth-child(3))::before,
-	.is-page-transitioning[data-has-wallpaper] #navbar[data-transparent-mode="semifull"]:not(.scrolled) > div > div:first-child > :is(a:first-child, div:nth-child(2), div:nth-child(3))::before {
-		backdrop-filter: none;
-		-webkit-backdrop-filter: none;
-		filter: none;
-	}
-
-	@media (prefers-reduced-motion: reduce) {
-		html body #navbar[data-transparent-mode] > div > div:first-child > :is(a:first-child, div:nth-child(2), div:nth-child(3)) {
-			transition: none;
-		}
-
-		html body #navbar[data-transparent-mode] > div > div:first-child > div:nth-child(2) > .ff-nav-hl[data-ready="true"] {
-			transition: none;
-		}
-
-		/* 下拉面板的位移也一并停掉，直接出现/消失 */
-		html body #navbar .dropdown-menu,
-		html body #navbar .dropdown-container:hover .dropdown-menu,
-		html body #navbar .dropdown-container:focus-within .dropdown-menu {
-			translate: 0 0;
-			transition: none;
-		}
-	}
-</style>
-
-<svg id="ff-lg-defs" width="0" height="0" style="position:absolute;width:0;height:0;overflow:hidden" aria-hidden="true" focusable="false">
-	<defs>
-		<filter id="navbar-glass-distortion" x="0%" y="0%" width="100%" height="100%" color-interpolation-filters="sRGB">
-			<feTurbulence type="fractalNoise" baseFrequency="0.0100 0.0100" numOctaves="1" seed="5" result="noise" />
-			<feGaussianBlur in="noise" stdDeviation="3" result="soft-noise" />
-			<feComponentTransfer in="soft-noise" result="displacement-map">
-				<feFuncR type="linear" slope="3.5" intercept="-1.25" />
-				<feFuncG type="linear" slope="3.5" intercept="-1.25" />
-			</feComponentTransfer>
-			<feDisplacementMap in="SourceGraphic" in2="displacement-map" scale="150" xChannelSelector="R" yChannelSelector="G" />
-		</filter>
-	</defs>
-</svg>
-
-<style>
-	/* ===== 下拉菜单 / 浮动面板：同一套液态玻璃 =====
-	   本体撤掉 backdrop-filter（否则成为 backdrop root，把面板内子元素的毛玻璃吃掉），
-	   磨砂与折射下沉到 ::before；本体只留 55% 白 / 0.6 深灰的底色与斜向双内阴影。
-	   面板比岛实一些 —— 面板里要读文字，透太多看不清。 */
-	html body #navbar :is(.dropdown-content, .float-panel) {
+	html body #navbar #search-input-desktop { width: 7.5rem !important; color: var(--ff-glass-ink) !important; }
+	html body #navbar #search-input-desktop:focus { width: 9rem !important; }
+	html body #navbar #search-input-desktop::placeholder { color: var(--ff-glass-ink); opacity: .55; }
+	/* Panels are genuine refracting glass as well, not milky opaque cards.
+	   Keep the background pass on ::before and avoid opacity on its ancestor. */
+	html body #navbar :is(.dropdown-content,.float-panel) {
+		background: var(--ff-glass-float) !important;
+		border: 1px solid rgb(255 255 255 / .30) !important;
+		border-radius: 1rem !important;
+		box-shadow: 0 5px 12px rgb(0 0 0 / .15), inset 0 1px 0 rgb(255 255 255 / .48), inset 0 0 0 1px rgb(255 255 255 / .28) !important;
 		backdrop-filter: none !important;
 		-webkit-backdrop-filter: none !important;
 	}
-
-	html body #navbar :is(.dropdown-content, .float-panel) {
-		background: rgba(255, 255, 255, 0.55) !important;
-		border: 1px solid rgba(0, 0, 0, 0.06) !important;
-		box-shadow:
-			var(--shadow-md),
-			inset 0 1px 0 rgba(255, 255, 255, 0.18),
-			inset 2px 2px 1px 0 var(--ff-glass-shine),
-			inset -1px -1px 1px 1px var(--ff-glass-shine) !important;
-	}
-
-	html.dark body #navbar :is(.dropdown-content, .float-panel) {
-		background: rgba(23, 23, 23, 0.6) !important;
-		border: 1px solid rgba(255, 255, 255, 0.1) !important;
-		box-shadow:
-			var(--shadow-md),
-			inset 0 1px 0 rgba(255, 255, 255, 0.06),
-			inset 2px 2px 1px 0 var(--ff-glass-shine),
-			inset -1px -1px 1px 1px var(--ff-glass-shine) !important;
-	}
-
-	/* 首页横幅那排圆形图标按钮：同一套材质，但只有 2.75rem 见方，
-	   模糊固定 8px（4px 在这个尺寸上看不出来），面积小到不需要 clip-path */
-	html body .banner-link {
-		position: relative !important;
-		backdrop-filter: none !important;
-		-webkit-backdrop-filter: none !important;
-	}
-
-	html body #navbar :is(.dropdown-content, .float-panel)::before,
-	html body .banner-link::before {
+	html body #navbar .dropdown-content { background: var(--ff-glass-panel) !important; }
+	html body #navbar :is(.dropdown-content,.float-panel)::before {
 		content: "" !important;
 		position: absolute;
 		inset: 0;
 		z-index: -1;
-		border-radius: inherit;
 		pointer-events: none;
-		backdrop-filter: blur(var(--ff-lg-panel-blur)) saturate(1.5);
-		-webkit-backdrop-filter: blur(var(--ff-lg-panel-blur)) saturate(1.5);
-		clip-path: inset(0 round var(--radius-large, 16px));
-		will-change: backdrop-filter;
+		border-radius: inherit;
+		backdrop-filter: blur(var(--ff-glass-blur)) saturate(1.5);
+		-webkit-backdrop-filter: blur(var(--ff-glass-blur)) saturate(1.5);
 	}
-
-	html body .banner-link::before {
-		backdrop-filter: blur(8px) saturate(1.4);
-		-webkit-backdrop-filter: blur(8px) saturate(1.4);
-		clip-path: inset(0 round 9999px);
-	}
-
-	html[data-glass-distortion="on"] body #navbar :is(.dropdown-content, .float-panel)::before,
-	html[data-glass-distortion="on"] body .banner-link::before {
-		filter: url(#navbar-glass-distortion);
-	}
-
-	/* ===== 下拉展开：只动位移，别动透明度 =====
-	   opacity 小于 1 的祖先会形成 backdrop root，动画期间 ::before 的磨砂只能采到
-	   面板自己的底色 —— 表现就是展开时先闪一层白底，等动画跑完才「变成」玻璃。
-	   所以收起时直接 display:none（visibility 隐藏会留下不销毁的合成层，
-	   收起后壁纸上残留一块块模糊鬼影），展开只用 translate 补位移动画。 */
+	html[data-ff-refraction="on"] body #navbar :is(.dropdown-content,.float-panel)::before { filter: url(#ff-liquid-refraction); }
 	html body #navbar .dropdown-menu {
 		display: none;
-		translate: 0 -6px;
-		transition:
-			translate 0.18s cubic-bezier(0.22, 1, 0.36, 1),
-			display 0.18s allow-discrete;
+		translate: 0 -8px;
+		scale: .97;
+		transform-origin: top center;
 	}
-
-	html body #navbar .dropdown-container:hover .dropdown-menu,
-	html body #navbar .dropdown-container:focus-within .dropdown-menu {
+	html body #navbar .dropdown-container:is(:hover,:focus-within) .dropdown-menu,
+	html body #navbar .dropdown-container:has(> [aria-expanded="true"]) .dropdown-menu {
 		display: block;
 		translate: 0 0;
+		scale: 1;
+		pointer-events: auto;
+		animation: ff-glass-panel-in .25s cubic-bezier(.2,1.22,.35,1) both;
 	}
-
-	@starting-style {
-		html body #navbar .dropdown-container:hover .dropdown-menu,
-		html body #navbar .dropdown-container:focus-within .dropdown-menu {
-			translate: 0 -6px;
-		}
+	@keyframes ff-glass-panel-in { from { translate: 0 -8px; scale: .97; } to { translate: 0 0; scale: 1; } }
+	html body #navbar .dropdown-content { position: relative; top: 0 !important; z-index: 0; opacity: 1 !important; translate: 0 0 !important; transition: none !important; }
+	html body #navbar .dropdown-content .dropdown-item {
+		position: relative;
+		z-index: 1;
+		color: var(--ff-glass-ink) !important;
+		font-weight: 600;
 	}
-
-	/* 面板本体撤掉上游的 opacity / 位移动画。translate 保留一个 0 值：
-	   ::before 的 inset 要靠它给面板当定位包含块，z-index:-1 也需要它撑出层叠上下文。 */
-	html body #navbar .dropdown-content {
-		opacity: 1 !important;
-		translate: 0 0 !important;
-		transition: none !important;
+	html body #navbar .dropdown-content[data-liquid-ready] .dropdown-item:is(:hover,:focus-visible) {
+		background: transparent !important;
+		box-shadow: none !important;
+		color: var(--primary) !important;
 	}
-
-	/* 面板内的条目仍是上游的普通悬停底色，折射只作用在背景层，文字始终锐利 */
-	html body #navbar #search-bar-inside {
-		border-radius: 9999px;
+	html body #navbar .dropdown-content[data-liquid-ready] .dropdown-item::before { content: none !important; }
+	html body #navbar .dropdown-content > .ff-liquid-indicator { border-radius: .7rem; }
+	html body #navbar .float-panel:not(.float-panel-closed):not(.dropdown-content) { animation: ff-glass-panel-in .3s cubic-bezier(.2,1.22,.35,1) both; transform-origin: top right; }
+	html body .banner-link {
+		position: relative !important;
+		background: rgb(255 255 255 / .22) !important;
+		box-shadow: inset 0 0 0 1.5px rgb(255 255 255 / .50), 0 2px 8px rgb(0 0 0 / .22) !important;
+		backdrop-filter: blur(3px) saturate(1.6) !important;
+		-webkit-backdrop-filter: blur(3px) saturate(1.6) !important;
+		transition: scale .46s cubic-bezier(.22,1.8,.36,1);
+	}
+	html body .banner-link:hover { scale: 1.07; }
+	html body .banner-link:active { scale: 1.11; }
+	html.dark body .banner-link { background: rgb(22 25 37 / .30) !important; }
+	@media (max-width: 639px) {
+		#navbar { --ff-glass-height: 2.85rem; --ff-glass-inner: 2.3rem; margin-top: .3rem; }
+		html body #navbar[data-transparent-mode] > div:first-of-type { padding: 0 .6rem !important; }
+		html body #navbar[data-transparent-mode] > div > div:first-child > a:first-child { min-width: 0; padding: 0 .6rem !important; }
+		html body #navbar :is(#music-player-switch,#display-settings-switch,#nav-menu-switch,#search-switch,#scheme-switch) { width: 2.25rem !important; flex-basis: 2.25rem; }
+	}
+	@media (prefers-reduced-motion: reduce) {
+		html body #navbar *, html body #navbar *::before, html body #navbar *::after, html body .banner-link { transition-duration: 0s !important; animation-duration: 0s !important; }
 	}
 </style>
-
+<svg id="ff-liquid-defs" width="0" height="0" style="position:absolute;width:0;height:0;overflow:hidden;pointer-events:none" aria-hidden="true" focusable="false">
+	<defs>
+		<filter id="ff-liquid-refraction" x="0%" y="0%" width="100%" height="100%" color-interpolation-filters="sRGB">
+			<feTurbulence type="fractalNoise" baseFrequency=".01 .01" numOctaves="1" seed="7" result="waves"/>
+			<feGaussianBlur in="waves" stdDeviation="3" result="smooth"/>
+			<feComponentTransfer in="smooth" result="map">
+				<feFuncR type="linear" slope="3.5" intercept="-1.25"/>
+				<feFuncG type="linear" slope="3.5" intercept="-1.25"/>
+			</feComponentTransfer>
+			<feDisplacementMap in="SourceGraphic" in2="map" scale="150" xChannelSelector="R" yChannelSelector="G" id="ff-liquid-displacement"/>
+		</filter>
+	</defs>
+</svg>
 <script>
 	(function () {
-		/* 与参考站同一套 localStorage 键，方便按实测微调：
-		   navbarGlassBlur 0–30、navbarGlassScale 0–200、navbarGlassFrequency 0.002–0.03 */
-		var root = document.documentElement;
-		var clamp = function (v, min, max) { return Math.min(max, Math.max(min, v)); };
-		var read = function (key, fallback, min, max) {
-			try {
-				var v = parseFloat(localStorage.getItem(key));
-				return isFinite(v) ? clamp(v, min, max) : fallback;
-			} catch (_) { return fallback; }
-		};
-
-		var blur = read("navbarGlassBlur", 4, 0, 30);
-		var scale = read("navbarGlassScale", 150, 0, 200);
-		var freq = read("navbarGlassFrequency", 0.01, 0.002, 0.03);
-
+		if (window.__ffLiquidV4) return;
+		window.__ffLiquidV4 = true;
+		var root = document.documentElement, nav = null, cleanup = null, regions = [];
+		var reduced = matchMedia("(prefers-reduced-motion: reduce)");
+		var fine = matchMedia("(hover: hover) and (pointer: fine)");
+		function read(key, fallback, min, max) {
+			try { var raw = localStorage.getItem(key), v = raw === null ? NaN : Number(raw); return Number.isFinite(v) ? Math.max(min,Math.min(max,v)) : fallback; }
+			catch (_) { return fallback; }
+		}
 		function applyParams() {
-			root.style.setProperty("--ff-lg-blur", blur + "px");
-			/* 面板里要读文字，模糊留 8px 下限，避免壁纸把字吃掉 */
-			root.style.setProperty("--ff-lg-panel-blur", Math.max(blur, 8) + "px");
-
-			var turbulence = document.querySelector("#navbar-glass-distortion feTurbulence");
-			if (turbulence) {
-				turbulence.setAttribute("baseFrequency", freq.toFixed(4) + " " + freq.toFixed(4));
-			}
-			var displacement = document.querySelector("#navbar-glass-distortion feDisplacementMap");
-			if (displacement) {
-				displacement.setAttribute("scale", String(Math.round(scale)));
-			}
-
-			root.setAttribute("data-glass-distortion", blur > 0 && scale > 0 ? "on" : "off");
-			var navbar = document.getElementById("navbar");
-			if (navbar) navbar.setAttribute("data-glass", blur > 0 ? "on" : "off");
+			if (!nav) return;
+			var blur = read("navbarGlassBlur",3,0,30), strength = read("navbarGlassScale",150,0,200), freq = read("navbarGlassFrequency",.01,.002,.08);
+			nav.style.setProperty("--ff-glass-blur",blur+"px");
+			var d=document.getElementById("ff-liquid-displacement"), t=document.querySelector("#ff-liquid-refraction feTurbulence");
+			if(d)d.setAttribute("scale",strength);
+			if(t)t.setAttribute("baseFrequency",freq+" "+freq);
+			root.dataset.ffRefraction = blur>0 && strength>0 && CSS.supports("filter","url(#ff-liquid-refraction)") && /Chrom(e|ium)|Edg\//.test(navigator.userAgent) ? "on" : "off";
 		}
-
-		/* 上游 DropdownMenu 不输出 active / aria-current，
-		   这里按当前路径给顶级项和「含命中子项」的下拉按钮补 .ff-np-active。 */
-		function norm(path) {
-			if (!path || path === "#") return "";
-			try {
-				var u = new URL(path, location.href);
-				if (u.origin !== location.origin) return "";
-				return u.pathname.replace(/\/+$/, "") || "/";
-			} catch (_) { return ""; }
-		}
-
-		function markActive() {
-			var navbar = document.getElementById("navbar");
-			if (!navbar) return;
-			var current = norm(location.pathname);
-			var items = navbar.querySelectorAll(
-				":scope > div > div:first-child .dropdown-container > a, :scope > div > div:first-child .dropdown-container > button",
-			);
-			items.forEach(function (item) {
-				var self = norm(item.getAttribute("href") || "");
-				var active = !!self && (self === current || (self !== "/" && current.indexOf(self + "/") === 0));
-				if (!active && item.hasAttribute("data-dropdown-trigger")) {
-					var children = item.parentElement.querySelectorAll(".dropdown-menu a[href]");
-					for (var i = 0; i < children.length; i++) {
-						var child = norm(children[i].getAttribute("href") || "");
-						if (child && (child === current || (child !== "/" && current.indexOf(child + "/") === 0))) {
-							active = true;
-							break;
-						}
-					}
+		function region(host, selector, pin) {
+			if (!host) return;
+			var marker=host.querySelector(":scope > .ff-liquid-indicator");
+			if (!marker) { marker=document.createElement("span"); marker.className="ff-liquid-indicator"; marker.setAttribute("aria-hidden","true"); host.prepend(marker); }
+			host.dataset.liquidReady="true";
+			var current=null, armed=false, token=0, observer=null;
+			var options={signal:cleanup.signal};
+			function eligible(el) { return el instanceof Element && host.contains(el) && el.getBoundingClientRect().width>0; }
+			function get(target) {
+				if (!(target instanceof Element)) return null;
+				if (pin && host===target.closest("a")) return host;
+				var item=target.closest(selector);
+				return eligible(item)?item:null;
+			}
+			function place(item, force) {
+				if (!item || !eligible(item)) {
+					if(current)current.classList.remove("ff-liquid-target");
+					current=null; marker.style.opacity="0"; return;
 				}
-				item.classList.toggle("ff-np-active", active);
-				if (active) item.setAttribute("aria-current", "page");
-				else item.removeAttribute("aria-current");
-			});
-		}
-
-		/* 菜单岛的滑动高光：把一枚浅色胶囊在项之间平移，跟着 hover 走，
-		   指针离开整块岛再弹回当前项。DOM 动态注入，不动上游模板。 */
-		var hlIsland = null;
-		var hlEl = null;
-		var hlActive = null;
-
-		function hlItems() {
-			if (!hlIsland) return [];
-			return Array.prototype.slice.call(
-				hlIsland.querySelectorAll(":scope > .dropdown-container > a, :scope > .dropdown-container > button"),
-			);
-		}
-
-		function hlPlace(target) {
-			if (!hlIsland || !hlEl) return;
-			if (!target || !target.isConnected) {
-				hlEl.style.opacity = "0";
-				return;
+				if(current && current!==item)current.classList.remove("ff-liquid-target");
+				current=item; current.classList.add("ff-liquid-target");
+				var hr=host.getBoundingClientRect(), r=item.getBoundingClientRect();
+				// Convert page pixels back into the host's local coordinate system,
+				// also while a dropdown is animated at a non-unit scale.
+				var sx=hr.width/(host.offsetWidth||hr.width),sy=hr.height/(host.offsetHeight||hr.height);
+				var x=(r.left-hr.left)/sx,y=(r.top-hr.top)/sy,w=r.width/sx,h=r.height/sy;
+				if(pin){x=4;y=4;w=Math.max(0,host.clientWidth-8);h=Math.max(0,host.clientHeight-8);}
+				var snap=force||!armed||reduced.matches;
+				if(snap)marker.dataset.snap="";
+				marker.style.transform="translate3d("+x.toFixed(2)+"px,"+y.toFixed(2)+"px,0)";
+				marker.style.width=w.toFixed(2)+"px";marker.style.height=h.toFixed(2)+"px";marker.style.opacity="1";
+				armed=true; marker.dataset.ready="";
+				if(snap){var id=++token;requestAnimationFrame(function(){requestAnimationFrame(function(){if(id===token)delete marker.dataset.snap;});});}
 			}
-			var ir = hlIsland.getBoundingClientRect();
-			var tr = target.getBoundingClientRect();
-			hlEl.style.transform = "translate3d(" + (tr.left - ir.left).toFixed(2) + "px, " + (tr.top - ir.top).toFixed(2) + "px, 0)";
-			hlEl.style.width = tr.width.toFixed(2) + "px";
-			hlEl.style.height = tr.height.toFixed(2) + "px";
-			hlEl.style.opacity = "1";
+			function leave(){place(null,false);armed=false;delete marker.dataset.ready;}
+			host.addEventListener("pointerover",function(e){ if(!fine.matches)return; var item=get(e.target); if(item&&current!==item)place(item,false); },options);
+			host.addEventListener("pointerleave",leave,options);
+			host.addEventListener("focusin",function(e){var item=get(e.target);if(item)place(item,false);},options);
+			host.addEventListener("focusout",function(e){if(!host.contains(e.relatedTarget))leave();},options);
+			host.addEventListener("pointerdown",function(e){if(get(e.target))host.dataset.ffPressed="";},options);
+			host.addEventListener("pointerup",function(){delete host.dataset.ffPressed;},options);
+			host.addEventListener("pointercancel",function(){delete host.dataset.ffPressed;},options);
+			host.addEventListener("pointerleave",function(){delete host.dataset.ffPressed;},options);
+			if(typeof ResizeObserver!=="undefined"){observer=new ResizeObserver(function(){if(current)place(current,true);});observer.observe(host);cleanup.signal.addEventListener("abort",function(){observer.disconnect();});}
+			regions.push({refresh:function(){if(current)place(current,true);}});
 		}
-
-		function hlInit() {
-			var island = document.querySelector("#navbar > div > div:first-child > div:nth-child(2)");
-			if (!island) return;
-			hlIsland = island;
-			hlEl = island.querySelector(":scope > .ff-nav-hl");
-			if (!hlEl) {
-				hlEl = document.createElement("span");
-				hlEl.className = "ff-nav-hl";
-				hlEl.setAttribute("aria-hidden", "true");
-				island.insertBefore(hlEl, island.firstChild);
-			}
-			island.classList.add("ff-nav-hl-on");
-
-			if (!island.dataset.ffHlBound) {
-				island.dataset.ffHlBound = "1";
-				hlItems().forEach(function (item) {
-					item.addEventListener("pointerenter", function () { hlPlace(item); });
-					item.addEventListener("focus", function () { hlPlace(item); });
-				});
-				island.addEventListener("pointerleave", function () {
-					hlPlace(hlActive || hlItemActive());
-				});
-			}
-			hlActive = hlItemActive();
-			hlPlace(hlActive);
-			/* 首帧先定位再开过渡，避免从 (0,0) 滑进来 */
-			requestAnimationFrame(function () {
-				if (hlEl) hlEl.setAttribute("data-ready", "true");
-			});
-		}
-
-		function hlItemActive() {
-			var list = hlItems();
-			for (var i = 0; i < list.length; i++) {
-				if (list[i].classList.contains("ff-np-active")) return list[i];
-			}
-			return list[0] || null;
-		}
-
-		function boot() {
+		function bind() {
+			var next=document.getElementById("navbar");
+			if(!next)return;
+			if(next===nav){applyParams();regions.forEach(function(r){r.refresh();});return;}
+			if(cleanup)cleanup.abort();
+			nav=next;cleanup=new AbortController();regions=[];
 			applyParams();
-			markActive();
-			hlInit();
+			var row=nav.querySelector(":scope > div > div:first-child");
+			if(!row)return;
+			var brand=row.children[0], menu=row.children[1], tools=row.children[2];
+			if(!brand||!menu||!tools)return;
+			menu.classList.add("ff-liquid-menu"); tools.classList.add("ff-liquid-tools");
+			region(brand,"a",true);
+			region(menu,".dropdown-container > a, .dropdown-container > button",false);
+			// The target selector is evaluated per event; mobile/desktop hidden
+			// controls are skipped, and nested astro islands don't affect it.
+			region(tools,"#search-bar,#music-player-switch,#bg-player-toggle,#display-settings-switch,#nav-menu-switch,#search-switch,#scheme-switch",false);
+			menu.querySelectorAll(".dropdown-content").forEach(function(panel){region(panel,".dropdown-item",false);});
 		}
-
-		boot();
-		document.addEventListener("swup:page:view", function () {
-			requestAnimationFrame(function () {
-				applyParams();
-				markActive();
-				/* 切页后导航栏节点可能被替换，高光要重新挂到新的岛上 */
-				hlInit();
-			});
-		});
-		window.addEventListener("resize", function () {
-			hlPlace(hlActive || hlItemActive());
-		});
-		/* 字体晚到会让文字宽度变化，高光胶囊需要重新对位 */
-		if (document.fonts && document.fonts.ready) {
-			document.fonts.ready.then(function () { hlPlace(hlActive || hlItemActive()); });
-		}
+		bind();
+		document.addEventListener("swup:page:view",function(){requestAnimationFrame(bind);});
+		window.addEventListener("resize",function(){regions.forEach(function(r){r.refresh();});},{passive:true});
+		window.addEventListener("storage",function(e){if(e.key&&e.key.indexOf("navbarGlass")===0)applyParams();});
 	})();
 </script>
 
