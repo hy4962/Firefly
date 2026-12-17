@@ -2,6 +2,7 @@
 # Keep dependency installation independent of article, asset and theme edits.
 [variables]
 FIREFLY_INCREMENTAL_BUILD = "1"
+FIREFLY_CONTENT_GIT_CACHE = "1"
 
 [phases.install]
 onlyIncludeFiles = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", ".npmrc"]

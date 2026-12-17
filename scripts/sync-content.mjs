@@ -16,6 +16,8 @@
  *                       https://x-access-token:<TOKEN>@github.com/OWNER/REPO.git
  *   CONTENT_REPO_REF    分支或 tag，默认 main
  *   CONTENT_SYNC_FORCE  设为 1 时，目标目录已有内容也强制重新同步
+ *   FIREFLY_CONTENT_GIT_CACHE=1  Nixpacks 构建阶段启用独立 Git 对象缓存
+ *   CONTENT_SYNC_DISABLE_GIT_CACHE=1  关闭该缓存，恢复浅克隆
  *
  * 各场景：
  *   本地开发     .env 里配 CONTENT_DIR，跑 `pnpm dev` 前先 `node scripts/sync-content.mjs`
@@ -27,6 +29,7 @@ import { cpSync, existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { writeContentSafelist } from "./content-safelist.mjs";
+import { syncRemoteContent } from "./sync-content-git.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const DEST = path.join(ROOT, "src", "site-content");
@@ -53,6 +56,8 @@ const DIR = clean(process.env.CONTENT_DIR);
 const URL = clean(process.env.CONTENT_REPO_URL).replace(/\s+/g, "");
 const REF = clean(process.env.CONTENT_REPO_REF) || "main";
 const FORCE = process.env.CONTENT_SYNC_FORCE === "1";
+const GIT_CACHE = process.env.FIREFLY_CONTENT_GIT_CACHE === "1" &&
+	process.env.CONTENT_SYNC_DISABLE_GIT_CACHE !== "1";
 
 const hasContent =
 	existsSync(DEST) &&
@@ -88,7 +93,7 @@ if (DIR) {
 	process.exit(0);
 }
 
-if (hasContent && !FORCE) {
+if (hasContent && !FORCE && !GIT_CACHE) {
 	log("src/site-content/ 已存在，跳过同步（本地开发模式）。");
 	writeContentSafelist(ROOT, DEST, log);
 	process.exit(0);
@@ -100,9 +105,21 @@ if (!URL) {
 	process.exit(1);
 }
 
-log(`拉取内容：${redact(URL)}（ref=${REF}，浅克隆）`);
+log(`拉取内容：${redact(URL)}（ref=${REF}，${GIT_CACHE ? "持久化 Git 缓存" : "浅克隆"}）`);
 
 try {
+	if (GIT_CACHE) {
+		syncRemoteContent({
+			url: URL,
+			ref: REF,
+			cacheRoot: path.join(ROOT, "node_modules", ".cache", "firefly-content-git"),
+			dest: DEST,
+			log,
+		});
+		writeContentSafelist(ROOT, DEST, log);
+		log("同步完成。");
+		process.exit(0);
+	}
 	rmSync(DEST, { recursive: true, force: true });
 	mkdirSync(path.dirname(DEST), { recursive: true });
 	execFileSync("git", ["clone", "--depth=1", "--branch", REF, URL, DEST], {

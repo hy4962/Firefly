@@ -1,6 +1,6 @@
 # Dokploy 构建缓存与增量渲染
 
-本仓库的 FNOS / Dokploy 静态部署使用 Nixpacks 构建，再将 `dist/` 打包到 Nginx。主题与私有内容仓库仍按原有流程同步。
+本仓库的 FNOS / Dokploy 静态部署使用 Nixpacks 构建，再将 `dist/` 打包到 Nginx。主题仍由 Dokploy 原生浅克隆，私有内容仓库使用构建期独立 Git 对象缓存。
 
 ## 配置
 
@@ -19,3 +19,9 @@
 在 Dokploy 环境变量设置 FIREFLY_INCREMENTAL_BUILD=0 后重新部署，可关闭页面级增量渲染而保留依赖缓存。若需要禁用全部构建缓存，恢复相关 Git 提交中的 nixpacks.toml、astro.config.mjs、package.json 及 OG 路由，再按正常部署流程构建。不要删除整个 Docker 镜像或卷来清理单个应用的缓存。
 
 手工全量调试可使用 pnpm astro build --force（仅 Astro 阶段）；完整生产构建仍应走内容同步和 pnpm build。
+
+## 私有文章仓库增量拉取
+
+`FIREFLY_CONTENT_GIT_CACHE=1` 复用 Nixpacks 已挂载的 `node_modules/.cache` 中的独立 bare Git 对象库；每次同步仍联系上游，失败中止部署，不读取旧版本作为兜底。新 checkout 包含当前 commit 的完整文件快照，删除的文章不会残留。Git 缓存不含凭据配置、不进入最终静态镜像，也不复用 BlogStudio 工作区。日志 `Git cache=warm; unchanged/updated; commit=...; fetch=...` 用于验证。设置 `CONTENT_SYNC_DISABLE_GIT_CACHE=1` 即可退回原浅克隆流程。
+
+Dokploy v0.31.12 的自定义 Git provider 在 Nixpacks 启动前固定清除旧 checkout 并执行 `git clone --depth 1`；保持原部署架构时不改 Dokploy 内部代码，也不擅自更改仓库地址。主题仓库仍使用原来的浅克隆。
