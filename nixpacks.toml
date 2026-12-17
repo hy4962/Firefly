@@ -1,0 +1,10 @@
+# Dokploy/Nixpacks only. Vercel and Cloudflare retain their existing build commands.
+# Keep dependency installation independent of article, asset and theme edits.
+[phases.install]
+onlyIncludeFiles = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", ".npmrc"]
+# Nixpacks 1.41 assumes pnpm 9/store v3; pnpm 11 actually uses store v11.
+cacheDirectories = ["...", "/root/.local/share/pnpm/store/v11", "/root/.npm"]
+
+[phases.build]
+# Preserve Astro's content, image and incremental output caches across Docker builds.
+cacheDirectories = ["...", "node_modules/.astro"]
