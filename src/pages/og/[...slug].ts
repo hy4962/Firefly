@@ -1,6 +1,7 @@
 import type { CollectionEntry } from "astro:content";
 import { getCollection } from "astro:content";
 import * as fs from "node:fs";
+import { createHash } from "node:crypto";
 import type { APIContext, GetStaticPaths } from "astro";
 import type { FontDetails } from "takumi-js";
 import { ImageResponse } from "takumi-js/response";
@@ -10,6 +11,53 @@ import { removeFileExtension } from "@/utils/url-utils";
 
 export const prerender = true;
 
+// OG images only depend on their own metadata, the OG template and two images.
+function getOgIconPath(): string {
+	const pngFavicon = siteConfig.favicon.find((f) =>
+		f.src.toLowerCase().endsWith(".png"),
+	);
+	return (
+		(pngFavicon ?? siteConfig.favicon[0])?.src ??
+		"/favicon/favicon-dark-192.png"
+	);
+}
+
+function getOgSharedDigest(): string | undefined {
+	const hash = createHash("sha256");
+	hash.update(
+		JSON.stringify([
+			siteConfig.title,
+			siteConfig.themeColor.hue,
+			profileConfig.name,
+			Intl.DateTimeFormat().resolvedOptions().timeZone,
+			process.version,
+		]),
+	);
+	for (const image of [profileConfig.avatar, getOgIconPath()]) {
+		// A network image or unavailable local file can change independently of Git.
+		// Do not cache a fallback or assume a remote image remains unchanged.
+		if (
+			!image ||
+			image.toLowerCase().startsWith("http:") ||
+			image.toLowerCase().startsWith("https:") ||
+			image.startsWith("//")
+		)
+			return undefined;
+		const normalized = image.startsWith("./") ? image.slice(2) : image;
+		const path = ["./src/" + normalized, "./public/" + normalized].find((p) =>
+			fs.existsSync(p),
+		);
+		if (!path) return undefined;
+		try {
+			hash.update(JSON.stringify(image));
+			hash.update(createHash("sha256").update(fs.readFileSync(path)).digest());
+		} catch {
+			return undefined;
+		}
+	}
+	return hash.digest("hex");
+}
+
 export const getStaticPaths: GetStaticPaths = async () => {
 	if (!siteConfig.post.generateOgImages) {
 		return [];
@@ -17,6 +65,10 @@ export const getStaticPaths: GetStaticPaths = async () => {
 
 	const allPosts = await getCollection("posts");
 	const publishedPosts = allPosts.filter((post) => !post.data.draft);
+	const sharedDigest =
+		process.env.FIREFLY_INCREMENTAL_BUILD === "1"
+			? getOgSharedDigest()
+			: undefined;
 
 	return publishedPosts.map((post) => {
 		// 将 id 转换为 slug（移除扩展名）以匹配路由参数
@@ -24,6 +76,20 @@ export const getStaticPaths: GetStaticPaths = async () => {
 		return {
 			params: { slug: `${slug}.png` },
 			props: { post },
+			...(sharedDigest
+				? {
+						cacheKey: createHash("sha256")
+							.update(
+								JSON.stringify([
+									sharedDigest,
+									post.data.title,
+									post.data.description,
+									post.data.published.toISOString(),
+								]),
+							)
+							.digest("hex"),
+					}
+				: {}),
 		};
 	});
 };
@@ -219,13 +285,7 @@ export async function GET({
 	const { post } = props;
 
 	// Load and get static assets
-	let iconPath = "/favicon/favicon-dark-192.png";
-	if (siteConfig.favicon.length > 0) {
-		const pngFavicon = siteConfig.favicon.find((f) =>
-			f.src.toLowerCase().endsWith(".png"),
-		);
-		iconPath = (pngFavicon ?? siteConfig.favicon[0]).src;
-	}
+	const iconPath = getOgIconPath();
 
 	const hue = siteConfig.themeColor.hue;
 	const primaryColor = `hsl(${hue}, 90%, 65%)`;

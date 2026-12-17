@@ -109,6 +109,12 @@ export default defineConfig({
 
 	adapter,
 
+	// Only the explicitly opted-in static deployment uses the experimental cache.
+	// Routes without a complete cacheKey are always rendered.
+	experimental: {
+		incrementalBuild: !adapter && process.env.FIREFLY_INCREMENTAL_BUILD === "1",
+	},
+
 	// 图像优化配置
 	image: {
 		// 组件可自行传入 layout/widths；这里只控制 Markdown 正文图片

@@ -1,5 +1,8 @@
 # Dokploy/Nixpacks only. Vercel and Cloudflare retain their existing build commands.
 # Keep dependency installation independent of article, asset and theme edits.
+[variables]
+FIREFLY_INCREMENTAL_BUILD = "1"
+
 [phases.install]
 onlyIncludeFiles = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", ".npmrc"]
 # Nixpacks 1.41 assumes pnpm 9/store v3; pnpm 11 actually uses store v11.
