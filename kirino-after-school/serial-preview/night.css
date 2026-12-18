@@ -1,0 +1,32 @@
+.night{color:var(--moon);background:linear-gradient(175deg,#10112b 8%,#24254b 49%,#59507b 80%,#f3a889);overflow:auto;animation:twilight .52s ease-out}
+.night:after{content:"";position:absolute;inset:0;z-index:-1;background:url('/roofs.svg') center bottom/100% auto no-repeat;pointer-events:none}
+.dust{position:absolute;inset:0 0 16%;overflow:hidden;z-index:-2}
+.dust i{position:absolute;background:#fffae6;border-radius:50%;width:2px;height:2px}
+.dust i:nth-child(11n){scale:1.5;box-shadow:0 0 7px var(--moon)}
+.night .bar{background:none;border-color:#f9eddd38}
+.night .barinner{font-weight:700;letter-spacing:3px;font-size:20px}
+.night .barinner span{justify-self:end;font-size:13px;letter-spacing:1px}
+.night .back:hover{color:var(--star)}
+.night button:focus-visible{outline-color:var(--star)}
+.moon{position:absolute;top:15%;left:15%;width:clamp(30px,4vw,64px);aspect-ratio:1;border-radius:50%;box-shadow:-12px 10px 0 0 var(--moon);rotate:-19deg;filter:drop-shadow(0 0 20px #ffdf9870)}
+.chart{position:relative;flex:none;width:min(760px,90vw);height:45dvh;min-height:230px;margin:2dvh auto 0}
+.chart>svg{width:100%;height:100%}
+.point{width:52px;height:52px;position:absolute;transform:translate(-50%,-50%);font-size:28px;color:#fff6dd;line-height:1;border-radius:50%}
+.point small{font:14px var(--font);position:absolute;top:calc(100% + 1px);white-space:nowrap}
+.point.chosen{outline:1px dashed currentColor;outline-offset:0;color:var(--star)}
+.point.saved{color:var(--star)}
+.chosen svg,.chosen span{filter:drop-shadow(0 0 12px #ffd18c);scale:1.35}
+.point:hover{background:#ffffff1c}
+.memory{text-align:center;z-index:1;margin:0 auto;padding:10px 20px 40px;width:min(610px,100%);text-shadow:0 1px 6px #14152e}
+.memory div{font-size:14px;font-weight:600;color:var(--star)}
+.memory p{font-family:"Songti SC","SimSun",serif;font-weight:700;font-size:clamp(21px,2vw,29px);letter-spacing:2px;margin:12px 0 23px;white-space:pre-wrap;overflow-wrap:anywhere;max-height:16dvh;overflow:auto}
+.memory .key{color:var(--ink);background:var(--star);border-radius:28px;box-shadow:none;padding-inline:24px}
+@keyframes twilight{from{opacity:.45}to{opacity:1}}
+@media(max-width:760px){
+  .night .barinner{font-size:16px;letter-spacing:1px}
+  .moon{top:14%;left:19%;box-shadow:-7px 6px var(--moon)}
+  .chart{height:43dvh;width:94vw}
+  .night:after{background-size:auto 19%;background-position:3% bottom}
+  .memory div{font-size:13px}
+  .point small{font-size:12px}
+}

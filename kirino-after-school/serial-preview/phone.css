@@ -1,0 +1,93 @@
+/* Pink shell, receiver and hinge adapted from radio-preview/phone.css and PocketPhone. */
+.device{position:absolute;z-index:4;right:max(48px,calc((100vw - 1210px)/2));width:344px;top:calc(50% + 28px);transform:translateY(-50%)}
+.device.folded{width:210px;right:max(5.5vw,calc((100vw - 1010px)/2));transform:translateY(-49%) rotate(5deg)}
+.shell{background:var(--pink);border:3px solid var(--ink);box-shadow:var(--rim);position:relative}
+.cover{display:flex;flex-direction:column;width:100%;height:290px;border-radius:27px 27px 40px 40px;padding:10px 16px 15px;gap:0;transition:transform .24s var(--ease)}
+.cover:hover{transform:rotate(-4deg) translateY(-4px)}
+.cover:before{content:"";position:absolute;width:6px;height:36px;right:-9px;top:86px;border:2px solid;border-left:none;border-radius:0 7px 7px 0;background:#d96084}
+.hinge{height:21px;display:flex;justify-content:center;width:92%;margin:0 auto;position:relative;background:linear-gradient(#ffc8de 25%,#fff0f4 26% 40%,#ff9ec3 42% 72%,#d76187 74%);border:3px solid var(--ink);border-radius:8px;box-shadow:3px 1px var(--ink)}
+.hinge b{width:58%;border-inline:2px solid}
+.cover .hinge{position:absolute;top:-12px;left:4%}
+.lens{display:flex;align-items:center;gap:7px;margin:5px 0 16px}
+.lens i,.lens b,.receiver i{background:#7d5374;border:2px solid var(--ink);border-radius:50%;width:9px;height:9px;box-shadow:0 2px #ffcfdf}
+.lens i{width:25px;height:25px;border:4px solid;outline:2px solid #bc5279;background:radial-gradient(circle at 36% 33%,#fff 0 12%,#82628d 14% 30%,#463954 33%)}
+.lens b{background:var(--mint)}
+.lcd{border:3px solid var(--ink);border-radius:15px;background:var(--lcd);padding:7px 10px 11px;color:var(--pixel);width:100%;box-shadow:inset 3px 4px #9fb28b,0 3px #ffd8e7}
+.status{display:flex;align-items:center;gap:5px;font:bold 11px var(--mono);letter-spacing:.6px}
+.lcd .status{padding-bottom:2px;border-bottom:1px dashed #63755a}
+.lcd .status svg:last-child,.status time{margin-left:auto}
+.standby,.notice{display:flex;align-items:center;justify-content:space-evenly;gap:5px;margin-top:8px;text-align:left}
+.standby svg,.notice canvas{width:49px;image-rendering:pixelated}
+.standby strong{font:900 27px/1 var(--mono);letter-spacing:-1px}
+.standby small,.notice b{display:block;font:bold 11px var(--mono)}
+.notice b{margin-top:6px}
+.engrave{display:flex;align-items:center;justify-content:center;gap:8px;color:#883152;font:italic 1000 12px Arial,sans-serif;letter-spacing:1.3px;text-shadow:0 1px #ffdaeb}
+.cover .engrave{margin-top:17px}
+.grill,.receiver b{display:block;width:49px;height:8px;background:repeating-linear-gradient(90deg,var(--ink) 0 3px,#986d80 3px 5px);border:2px solid;border-radius:7px;box-shadow:0 2px #ffe1ec}
+.grill{margin-top:28px}
+.device-caption{position:absolute;bottom:-65px;left:0;width:100%;text-align:center;font-weight:900;letter-spacing:2px;transform:rotate(-5deg)}
+.device-caption:before,.device-caption:after{content:"";display:inline-block;border-left:2px solid;height:13px;margin-right:13px;transform:rotate(-27deg)}
+.device-caption:after{margin:0 0 0 12px;transform:rotate(27deg)}
+.half{transform-origin:center 91%;animation:flip var(--flip) var(--ease)}
+.face{border-radius:30px 30px 16px 16px;padding:0 13px;display:flex;flex-direction:column}
+.receiver{height:35px;display:flex;justify-content:center;align-items:center;gap:10px}
+.receiver i:last-child{background:var(--mint)}
+.face .engrave{height:30px}
+.screen{border:3px solid;border-radius:15px;overflow:hidden;background:var(--paper);display:flex;flex-direction:column;max-height:calc(100dvh - 225px)}
+.screen .status{padding:7px 10px;background:var(--lcd);border-bottom:2px solid;font-size:12px}
+.letter{padding:17px 14px;overflow:auto}
+.sender{display:flex;align-items:center;gap:7px;font-weight:800}
+.sender img,.avatar{width:40px;height:40px;background:#ffdfbe;object-fit:cover;border:2px solid;border-radius:50%}
+.sender small{font-size:12px;font-weight:500;color:#6f5d65}
+.quote{font-size:13px;border-left:3px solid var(--pink);padding-left:8px;color:#64515c;margin:13px 0}
+.letter strong,.answer{display:block;width:fit-content;padding:8px 12px;border:2px solid;border-radius:4px 14px 14px;background:var(--white);box-shadow:2px 2px var(--ink);overflow-wrap:anywhere;white-space:pre-wrap}
+.answer{margin:14px 0 2px auto;background:var(--gold);border-radius:14px 4px 14px 14px}
+.screen form{padding:4px 12px 15px;gap:8px}
+.screen textarea{font-size:16px;padding:7px 9px}
+.screen .send{padding:0 10px}
+.keypad{display:flex;gap:12px;border-radius:15px 15px 29px 29px;padding:14px 18px 20px}
+.keypad .key{flex:1;border-radius:23px;background:var(--white);padding-inline:6px}
+.keypad .key:last-child{flex:1.4;background:var(--mint)}
+.keypad button:hover{background:#ffe1aa}
+.charm{display:flex;flex-direction:column;gap:0;padding:0;min-width:48px;transform-origin:top center}
+.charm svg{width:44px;height:44px;filter:drop-shadow(1px 2px var(--ink));transition:rotate .25s}
+.charm:hover svg{rotate:18deg}
+.cord{width:13px;height:28px;border:2px solid;border-radius:50%;margin-bottom:-4px;position:relative}
+.cord:after{content:"";position:absolute;left:-2px;bottom:-4px;background:var(--mint);width:9px;height:9px;border:2px solid;border-radius:50%}
+.device .charm{position:absolute;right:-16px;bottom:-42px;rotate:-10deg}
+.device .skyname{display:none}
+.device .cord{background:linear-gradient(90deg,transparent 36%,var(--paper) 36% 64%,transparent 64%);height:35px}
+.device.folded .charm{right:-7px;bottom:-55px}
+.device.folded .cord{height:43px}
+.device.folded .device-caption{padding-right:18px}
+.device.pulse .face{animation:buzz .5s .3s both}
+.charm.pulse{animation:swing .82s ease-out both}
+@keyframes buzz{0%,100%{translate:0}20%,60%{translate:-4px}40%,80%{translate:4px}}
+@keyframes swing{0%,100%{transform:rotate(0)}25%{transform:rotate(-36deg)}60%{transform:rotate(24deg)}85%{transform:rotate(-9deg)}}
+@keyframes flip{from{opacity:.3;transform:perspective(900px) rotateX(-52deg) scale(.8)}to{transform:none}}
+@media(max-width:1100px){
+  .device.folded{width:176px;right:5.7vw}
+  .cover{height:260px;padding-inline:10px}
+  .standby strong{font-size:23px}
+  .standby svg{width:42px}
+}
+@media(max-width:760px){
+  .device.folded{width:155px;top:auto;bottom:20px;right:32px;transform:none}
+  .cover{height:84px;padding:9px;border-radius:17px;box-shadow:inset 3px 3px #ffd4e3,inset -3px -3px #dd6189,3px 3px var(--ink)}
+  .cover .hinge{height:12px;top:-7px;border-width:2px}
+  .lens,.grill,.cover .engrave,.device-caption,.cover:before,.lcd .status{display:none}
+  .lcd{padding:6px}
+  .standby,.notice{margin:0;font-size:13px}
+  .notice canvas,.standby svg{width:38px}
+  .standby strong{font-size:21px}
+  .device.folded .charm{right:-23px;bottom:-10px}
+  .device.folded .cord{height:24px}
+  .device .charm svg{width:35px;height:35px}
+  .device{width:min(340px,90vw);right:5vw}
+  .device:not(.folded) .charm{bottom:-26px;right:-17px}
+}
+@media(max-height:570px){
+  .device{top:50%;transform:translateY(-50%);max-height:96dvh;overflow:auto}
+  .device .screen{max-height:none}
+  .device.folded{max-height:none;overflow:visible}
+}
