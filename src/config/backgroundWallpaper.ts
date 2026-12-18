@@ -41,7 +41,7 @@ export const backgroundWallpaper: BackgroundWallpaperConfig = {
 		desktop: [
 			"assets/images/DesktopWallpaper/cover.webp",
 			"assets/images/DesktopWallpaper/three.webp",
-			"assets/images/DesktopWallpaper/shana-1.webp",
+			"/images/shana-home.jpg",
 			"assets/images/DesktopWallpaper/sunset-1.webp",
 			"assets/images/DesktopWallpaper/kuroneko-summer.webp",
 			"assets/images/DesktopWallpaper/madoka-mami.webp",
@@ -51,7 +51,7 @@ export const backgroundWallpaper: BackgroundWallpaperConfig = {
 		// 移动背景图片（支持单张或多张随机）
 		// 多张时走数组（轮播/随机逻辑自动生效）
 		mobile: [
-			"assets/images/MobileWallpaper/shana-1.webp",
+			"/images/shana-home.jpg",
 			"assets/images/MobileWallpaper/kuroneko-shh.webp",
 		],
 		// 背景视频播放地址
