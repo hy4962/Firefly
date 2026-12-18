@@ -1,104 +1,115 @@
 <script>
-  import { tick } from 'svelte';
+  import { tick, onMount } from 'svelte';
   import Mail from 'lucide-svelte/icons/mail';
   import Reset from 'lucide-svelte/icons/rotate-ccw';
-  import Back from 'lucide-svelte/icons/arrow-left';
   import Phone from './Phone.svelte';
   import Comic from './Comic.svelte';
   import Night from './Night.svelte';
-  import Charm from './Charm.svelte';
-  import { answer, restore, persist } from './story.js';
+  import { session, setup, save, receive as deliver, submit, resetAll, lookup } from './story.js';
   import { constellations } from './constellations.js';
 
   export let sample;
-  let { events, draft, stars } = restore(sample);
-  let page = 'blog', folded = true, pulse = false, selected, highlight, beforeSky;
-  let comic, pocket, launch, read, back, returnFocus, origin, fade;
-  const narrow = matchMedia('(max-width: 760px)');
-  $: arrived = events.length >= 3;
-  $: graph = constellations(events);
-  $: persist(events, stars, draft);
-
+  setup(sample);
+  let page='blog', folded=true, pulse=false, selected, beforeSky, fail=false;
+  let comic, pocket, launch, read, returnFocus, origin, notice='', timer;
+  const narrow=matchMedia('(max-width: 760px)');
+  $: room=$session.data[$session.key];
+  $: user=$session.users[$session.account][$session.key];
+  $: stars=user.stars;
+  $: arrived=!!lookup($session.data.lobby,'A3');
+  $: erased=!arrived && $session.data.lobby.events.some(m=>m.id==='A3');
+  let lastEvents, graph;
+  $: if(lastEvents!==room.events) {
+    lastEvents=room.events;
+    graph=constellations(lastEvents);
+  }
+  onMount(()=>{
+    const viewport=window.visualViewport;
+    const fit=()=>document.documentElement.style.setProperty('--available',(viewport?.scale===1?viewport.height:innerHeight)+'px');
+    fit();
+    viewport?.addEventListener('resize',fit);
+    return ()=>viewport?.removeEventListener('resize',fit);
+  });
+  function toast(text) {
+    clearTimeout(timer);
+    notice=text;
+    timer=setTimeout(()=>notice='',2300);
+  }
   async function receive() {
-    if (!arrived) {
-      events = [...events, sample[2]];
-      pulse = true;
-    }
+    const fresh=deliver();
+    pulse=fresh;
+    await tick();
+    if(!arrived) return enter();
     await openPhone();
   }
-
   async function openPhone() {
-    if (narrow.matches && events.length >= 3) return enter();
-    folded = false;
+    if(narrow.matches) return enter();
+    folded=false;
     await tick();
     pocket?.focus();
   }
-
   async function closePhone() {
-    folded = true;
-    pulse = false;
+    folded=true;
+    pulse=false;
     await tick();
     pocket?.focus();
   }
-
   async function send() {
-    if (!draft.trim() || events.length !== 3) return;
-    events = [...events, answer(sample, draft)];
-    draft = '';
-    await tick();
-    if (page === 'comic') comic.scrollToRow('A4');
-    else pocket?.focus();
-  }
-
-  async function enter() {
-    origin = document.activeElement;
-    folded = true;
-    pulse = false;
-    page = 'comic';
-    await tick();
-    back.focus({preventScroll:true});
-    if (arrived) comic.revealLatest();
-  }
-
-  async function leave() {
-    if (page === 'night') {
-      page = beforeSky;
-      await tick();
-      returnFocus?.focus({preventScroll:true});
-    } else if (page === 'comic') {
-      page = 'blog';
-      highlight = null;
-      await tick();
-      if (origin?.isConnected && !origin.closest('[hidden]')) origin.focus({preventScroll:true});
-      else pocket.focus();
-    } else if (!folded) closePhone();
-  }
-
-  function sky(e) {
-    beforeSky = page;
-    returnFocus = e.currentTarget;
-    selected = stars.at(-1) || events.at(-1).id;
-    page = 'night';
-  }
-
-  async function locate(id) {
-    if (page === 'night' && beforeSky === 'blog') origin = returnFocus;
-    page = 'comic';
-    folded = true;
-    pulse = false;
-    highlight = id;
-    clearTimeout(fade);
-    fade = setTimeout(()=>highlight=null, 2600);
-    await tick();
-    comic.scrollToRow(id);
-  }
-
-  function favorite(id, button) {
-    if (stars.includes(id)) {
-      stars = stars.filter(key=>key!==id);
-      return;
+    if(fail) {
+      fail=false; user.draft.failed=true; save(); return;
     }
-    stars = [...stars,id];
+    const id=submit();
+    if(!id) return;
+    await tick();
+    if(page==='comic') comic.sent(id);
+    else { comic.follow(); pocket?.focus(); }
+  }
+  async function enter() {
+    origin=document.activeElement;
+    folded=true; pulse=false; page='comic';
+    await tick();
+    comic.resume();
+  }
+  async function leave() {
+    if(page==='night') {
+      page=beforeSky;
+      await tick();
+      if(page==='comic') comic.resume(false);
+      returnFocus?.focus({preventScroll:true});
+    } else if(page==='comic') {
+      comic.pause();
+      page='blog';
+      await tick();
+      if(origin?.isConnected && !origin.closest('[hidden]')) origin.focus({preventScroll:true});
+      else pocket.focus();
+    } else if(!folded) closePhone();
+  }
+  function sky(e,id) {
+    beforeSky=page;
+    returnFocus=e.currentTarget;
+    selected=id || stars.at(-1) || (arrived && lookup(room,'A3')?'A3':room.events.findLast(m=>!m.kind)?.id);
+    if(!selected) return toast('这里还没有可看的消息');
+    if(page==='comic') comic.pause();
+    notice='';
+    page='night';
+  }
+  async function locate(id) {
+    if(!lookup(room,id)) return toast('原消息已不可用');
+    if(page!=='comic') {
+      if(page==='blog'||beforeSky==='blog') origin=returnFocus || document.activeElement;
+      folded=true; pulse=false;
+      page='comic';
+      await tick();
+      await comic.resume(false);
+    }
+    comic.jump(id);
+  }
+  function favorite(id,button) {
+    if(stars.includes(id)) {
+      user.stars=stars.filter(key=>key!==id); save(); toast('已取消收藏'); return;
+    }
+    user.stars=[...stars,id]; save();
+    toast('已收进夜空 · 仅自己可见');
     if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     const target = document.querySelector('.reader .charm svg');
     const a = button.getBoundingClientRect(), b = target.getBoundingClientRect();
@@ -119,27 +130,24 @@
     };
   }
 
+
   function reset() {
-    events = sample.slice(0,2);
-    draft = '';
-    stars = [];
-    folded = true;
-    pulse = false;
-    highlight = null;
-    comic?.reset();
-    read.scrollTop = 0;
-    launch.focus();
+    resetAll(); folded=true; pulse=false; fail=false; notice='';
+    comic.reset(); read.scrollTop=0; launch.focus();
+  }
+  function escape(e) {
+    if(e.key!=='Escape'||e.isComposing||e.defaultPrevented||document.querySelector('dialog[open]')) return;
+    if(page==='comic' && comic.dismiss()) return;
+    leave();
   }
 </script>
-
-<svelte:window on:keydown={e=>{ if(e.key==='Escape' && !e.isComposing) leave(); }} />
-
+<svelte:window on:keydown={escape}/>
 <div class="blog" hidden={page!=='blog'}>
   <header class="bar"><div class="barinner">
     <div class="logo"><img src="/cup.svg" alt="">折腾进行时</div>
     <span class="demo">本地样片</span>
     <button class="reset" aria-label="重置演示" title="重置演示" on:click={reset}><Reset size={17}/><span>重置</span></button>
-    <button class="key launch" bind:this={launch} on:click={receive}><Mail size={19}/>{arrived?'查看来信':'阿澄来信'}</button>
+    <button class="key launch" bind:this={launch} on:click={receive}><Mail size={19}/>{erased?'进入茶室':arrived?'查看来信':'阿澄来信'}</button>
   </div></header>
   <main class="reading" bind:this={read}  aria-label="博客正文">
     <div class="layout">
@@ -165,17 +173,12 @@
       </article>
     </div>
   </main>
-  <Phone bind:this={pocket} {events} {folded} {pulse} {stars} bind:draft {openPhone} {closePhone} {enter} {send} {sky}/>
+  <Phone bind:this={pocket} {folded} {pulse} {openPhone} {closePhone} {enter} {send} {sky} {locate}/>
 </div>
-
-<section class="reader" hidden={page!=='comic'} aria-label="连载漫画">
-  <header class="bar"><div class="barinner">
-    <button class="back" bind:this={back} on:click={leave}><Back size={19}/>回博客</button>
-    <div class="logo"><img src="/cup.svg" alt="">放学后茶会！</div>
-    <Charm {stars} {sky}/>
-  </div></header>
-  <Comic bind:this={comic} {events} {graph} {stars} bind:draft {highlight} {locate} {send} {favorite}/>
+<section class="reader" class:dark={$session.dark} hidden={page!=='comic'} aria-label="连载漫画">
+  <Comic bind:this={comic} {graph} {locate} {send} {favorite} {leave} {sky} {toast} bind:fail/>
 </section>
 {#if page==='night'}
   <Night {graph} {stars} bind:selected {locate} {leave}/>
 {/if}
+{#if notice}<div class="toast" role="status">{notice}</div>{/if}

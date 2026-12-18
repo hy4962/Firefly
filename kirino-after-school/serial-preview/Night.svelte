@@ -4,8 +4,12 @@
   import Star from 'lucide-svelte/icons/star';
   import { clock, day } from './story.js';
   export let graph, stars, selected, locate, leave;
-  // A fixed composition for this chapter. Only real parent fields form lines.
-  const positions = {A1:[34,45], A2:[12,72], A3:[62,62], A4:[83,25]};
+  const fixed = {A1:[34,45], A2:[12,72], A3:[62,62], A4:[82,25], A5:[90,54], A6:[14,27]};
+  $: cluster=graph.nodes.get(selected).group.members;
+  $: nodes=cluster.length<=12?cluster:cluster.slice(Math.max(0,Math.min(cluster.length-12,cluster.findIndex(n=>n.m.id===selected)-5))).slice(0,12);
+  $: positions=Object.fromEntries(nodes.map(({m},i)=>[m.id,
+    nodes.every(n=>fixed[n.m.id])?fixed[m.id]:
+    nodes.length===1?[50,46]:[12+(i%4)*25,17+Math.floor(i/4)*31+(i%2)*10]]));
   let back;
   $: current = graph.nodes.get(selected).m;
   const dust = Array.from({length:152},(_,i)=>[
@@ -19,13 +23,13 @@
   {/each}</div>
   <header class="bar"><div class="barinner">
     <button class="back" bind:this={back} on:click={leave}><Back size={18}/>返回</button>
-    <div>夜空里的回声</div><span>{graph.stars.length} 颗星</span>
+    <div>夜空里的回声</div><span>{nodes.length} 颗星</span>
   </div></header>
   <div class="moon"></div>
   <div class="chart">
     <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
-      {#each graph.stars as node}
-        {#if node.parent}
+      {#each nodes as node}
+        {#if node.parent && positions[node.parent.m.id]}
           {@const p=positions[node.m.id]}
           {@const q=positions[node.parent.m.id]}
           <line x1={p[0]} y1={p[1]} x2={q[0]} y2={q[1]} vector-effect="non-scaling-stroke"
@@ -33,7 +37,7 @@
         {/if}
       {/each}
     </svg>
-    {#each graph.stars as node}
+    {#each nodes as node}
       {@const m=node.m}
       {@const saved=stars.includes(m.id)}
       <button class="point" class:saved class:chosen={selected===m.id} style:left={positions[m.id][0]+'%'} style:top={positions[m.id][1]+'%'}
@@ -45,6 +49,7 @@
     {/each}
   </div>
   <div class="memory" aria-live="polite">
+    {#if stars.length>1}<button class="cycle" on:click={()=>selected=stars[(stars.indexOf(selected)+1)%stars.length]}>下一条收藏 →</button>{/if}
     <div>{current.name}　{day(current.time)}　{clock(current.time)}{stars.includes(selected)?'　★ 已收藏':''}</div>
     <p>{current.body}</p>
     <button class="key" on:click={()=>locate(selected)}>回到这一格 →</button>

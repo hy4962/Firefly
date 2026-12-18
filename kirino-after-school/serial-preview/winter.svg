@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 428">
+<defs><linearGradient id="sky" x2="0" y2="1"><stop stop-color="#393d73"/><stop offset="1" stop-color="#ffa99c"/></linearGradient><pattern id="snow" width="79" height="92" patternUnits="userSpaceOnUse"><path d="M20 10h1m26 35h2M4 76h1" stroke="#fffefa" stroke-width="5" stroke-linecap="round"/></pattern></defs>
+<path fill="url(#sky)" d="M0 0h320v428H0z"/><circle cx="214" cy="96" r="38" fill="#fff0cc"/><circle cx="230" cy="85" r="36" fill="#535078"/>
+<g stroke="#292433" stroke-width="5" stroke-linejoin="round">
+<path d="M0 165Q104 203 320 100M0 204Q100 224 320 125M65 253V78m-33 37h67" fill="none"/><path fill="#635475" d="M0 250h95v-37h48v215H0M82 374V244l106-79 121 58v205H82"/>
+<path fill="#fff7e9" d="M59 256 180 147l151 74v21l-150-71-120 104Z"/>
+<path fill="#ffc45d" d="M126 256h117v100H126z"/><path d="M180 256v100M126 292h117"/>
+<path fill="#292433" d="M193 356q-3-21 10-30l-1-16 10 8h10l10-8-2 17q8 10 3 29Z"/>
+<path fill="#eee5fc" d="M0 381q70-14 147 1t173-8v54H0"/>
+</g><path fill="url(#snow)" d="M0 0h320v428H0z"/></svg>

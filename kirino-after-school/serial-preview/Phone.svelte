@@ -5,11 +5,19 @@
   import Book from 'lucide-svelte/icons/book-open';
   import Charm from './Charm.svelte';
   import Reply from './Reply.svelte';
-  import { clock } from './story.js';
-  export let events, folded, pulse, stars, draft, openPhone, closePhone, enter, send, sky;
+  import { clock, session, lookup } from './story.js';
+  import { rooms, people } from './samples.js';
+  export let folded, pulse, openPhone, closePhone, enter, send, sky, locate, dock=false;
+  $: room=$session.data[$session.key];
+  $: events=room.events;
+  $: ({stars,draft}=$session.users[$session.account][$session.key]);
   let open, reply, expand;
-  $: incoming = events[2];
-  $: sent = events[3];
+  $: incoming = lookup(room,'A3');
+  $: sent = lookup(room,'A4');
+  $: parent = lookup(room,draft.reply);
+  $: last = events.findLast(m=>!m.kind);
+  $: letter = parent || (!dock && incoming && $session.account==='me' ? incoming : last);
+  $: original = lookup(room,letter?.reply);
   export function focus() {
     if (folded) open?.focus({preventScroll:true});
     else if (reply) reply.focus();
@@ -32,9 +40,10 @@
       ctx.putImageData(pixels,0,0);
     };
     img.src='/cheng.webp';
+    return { destroy(){img.onload=null;} };
   }
 </script>
-<aside class="device" class:folded class:incoming={incoming} class:pulse aria-label="随身翻盖机">
+<aside class="device" class:dock class:folded class:incoming={incoming} class:pulse aria-label="随身翻盖机">
   {#if folded}
     <button class="shell cover" bind:this={open} on:click={openPhone} aria-label="打开翻盖机">
       <span class="hinge"><i></i><b></b><i></i></span>
@@ -42,7 +51,7 @@
       <span class="lcd">
         <span class="status"><Signal size={15}/> CHIBA <Battery size={17}/></span>
         {#if incoming}
-          <span class="notice"><canvas width="26" height="26" use:pixel></canvas><span>阿澄<b>{sent?'已回复':draft?'有草稿':'查看来信'}</b></span></span>
+          <span class="notice"><canvas width="26" height="26" use:pixel></canvas><span>阿澄<b>{sent && $session.account==='me'?'已回复':draft.text?'有草稿':'查看来信'}</b></span></span>
         {:else}
           <span class="standby">
             <svg viewBox="0 0 25 22" aria-hidden="true" fill="currentColor" shape-rendering="crispEdges">
@@ -64,25 +73,23 @@
         <div class="screen">
           <div class="status"><Signal size={16}/> 放学后茶会！ <time>{incoming ? clock(events.at(-1).time) : "19:23"}</time><Battery size={18}/></div>
           <div class="letter">
-            {#if incoming}
-              <div class="sender"><img src="/cheng.webp" alt="阿澄">阿澄 <small>回复了 32 天前的你</small></div>
-              <div class="quote">{events[0].body}</div>
-              <strong>{incoming.body}</strong>
-              {#if sent}<p class="answer">{sent.body}</p>{/if}
-            {:else}
-              <div class="sender">11 月 17 日</div>
-              <div class="quote">{events[0].body}</div>
-              <strong>阿澄：{events[1].body}</strong>
+            {#if letter}
+              <div class="sender"><img src={people[letter.sender].avatar} alt="">{letter.name}
+                <small>{letter.id==='A3' && original && $session.account==='me'?'回复了 32 天前的你':rooms[$session.key].name}</small>
+              </div>
+              {#if original}<div class="quote">{original.body}</div>{/if}
+              <strong>{letter.body}</strong>
+              {#if letter.id==='A3' && sent}<p class="answer">{sent.body}</p>{/if}
             {/if}
           </div>
-          {#if incoming && !sent}<Reply bind:this={reply} bind:draft {send}/>{/if}
+          <Reply bind:this={reply} {send} {locate} compact/>
         </div>
         <span class="engrave">CHIBA ★ 04</span>
       </div>
       <span class="hinge"><i></i><b></b><i></i></span>
       <div class="shell keypad">
         <button class="key" on:click={closePhone}><Down size={18}/>合盖</button>
-        <button class="key" bind:this={expand} on:click={enter}><Book size={18}/>进入漫画</button>
+        <button class="key" bind:this={expand} on:click={enter}><Book size={18}/>{dock?'回到聊天':'进入漫画'}</button>
       </div>
     </div>
   {/if}

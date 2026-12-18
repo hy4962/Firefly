@@ -1,23 +1,138 @@
-// Reuse the tea room's normalized timeline fields; IDs only exist in this demo.
-const key = 'firefly.demo.serial.01.v1';
+import { writable } from 'svelte/store';
+import { fixtures, message, people, rooms, today, tones } from './samples.js';
+
+const storageKey='firefly.demo.serial.02.v2';
 const date = new Intl.DateTimeFormat('zh-CN',{ timeZone:'Asia/Shanghai',
   hourCycle:'h23', hour:'2-digit', minute:'2-digit' });
 export const clock = ms => date.format(ms);
 export const day = ms => new Date(ms + 8*3600000).toISOString().slice(0,10).replaceAll('-', '.');
-export function restore(sample) {
-  let saved;
-  try { saved = JSON.parse(sessionStorage.getItem(key)); } catch {}
-  const events = sample.slice(0, saved?.arrived ? 3 : 2);
-  if (saved?.arrived && typeof saved.body === 'string' && saved.body.trim())
-    events.push(answer(sample,saved.body));
-  const stars = Array.isArray(saved?.stars) ? saved.stars.filter(id=>events.some(m=>m.id===id)) : [];
-  return { events, stars, draft: typeof saved?.draft === 'string' ? saved.draft : '' };
+export function chapter(ms) {
+  const d=new Date(ms+8*3600000);
+  return (d.getUTCMonth()+1)+' 月 '+d.getUTCDate()+' 日 · 星期'+'日一二三四五六'[d.getUTCDay()];
 }
-export function answer(sample,body) {
-  return { ...sample[0], id:'A4', time:sample[2].time+60000, reply:sample[2].id, body:body.trim() };
+export const blank=()=>({text:'',reply:null,mentions:[],tone:0});
+export const visible=m=>m && !m.kind;
+export const lookup=(room,id)=>room.events.find(m=>m.id===id && visible(m));
+export const session=writable();
+let state, seed;
+function personal(room) {
+  return {draft:blank(),stars:[],read:room.events.at(-1).id,bookmark:null,reading:null};
 }
-export function persist(events,stars,draft) {
+function profile(account) {
+  return state.users[account] ??= Object.fromEntries(Object.entries(state.data).map(([k,r])=>[k,personal(r)]));
+}
+export function current() {
+  const {key,account,data}=state;
+  return {room:data[key],user:profile(account)[key],account,key};
+}
+export function save() {
+  session.set(state);
   try {
-    sessionStorage.setItem(key, JSON.stringify({ arrived:events.length>=3, body:events[3]?.body, stars, draft }));
-  } catch { /* The current session also works without storage. */ }
+    // Blob URLs belong to one document, never persist them as reusable files.
+    sessionStorage.setItem(storageKey,JSON.stringify(state,(k,v)=>k==='src' && v.startsWith('blob:') ? '' : v));
+  } catch { /* Storage denied: keep the in-memory room. */ }
+}
+export function setup(sample,reset=false) {
+  seed=sample;
+  let stored;
+  if(!reset) try { stored=JSON.parse(sessionStorage.getItem(storageKey)); } catch {}
+  state=stored ?? {key:'lobby',account:'me',data:{lobby:fixtures('lobby',seed),local:fixtures('local',seed)},users:{},mode:'comic',dark:false,sound:false,serial:0};
+  profile(state.account);
+  save();
+}
+export function switchTo(key,account=state.account) {
+  if(!Object.hasOwn(rooms,key) || !['me','moon'].includes(account)) return;
+  state.account=account;
+  state.key=key;
+  profile(account);
+  save();
+}
+export function revoke(media) {
+  if(media?.src?.startsWith('blob:')) URL.revokeObjectURL(media.src);
+}
+export function resetAll() {
+  for(const room of Object.values(state.data)) for(const m of room.events) revoke(m.photo);
+  for(const group of Object.values(state.users)) for(const u of Object.values(group)) revoke(u.draft.photo);
+  setup(seed,true);
+}
+export function chime() {
+  if(!window.AudioContext) return;
+  const ctx=new AudioContext(), osc=ctx.createOscillator(), amp=ctx.createGain();
+  osc.frequency.value=784; amp.gain.value=.06;
+  amp.gain.exponentialRampToValueAtTime(.001,ctx.currentTime+.28);
+  osc.connect(amp).connect(ctx.destination);
+  osc.start();osc.stop(ctx.currentTime+.3);osc.onended=()=>ctx.close();
+}
+export function append(batch) {
+  const {room,user}=current();
+  const start=batch.find(visible);
+  if(start && start.sender!==state.account) {
+    if(state.sound) chime();
+    if(!user.bookmark || room.events.at(-1).id===user.read) user.bookmark=start.id;
+  }
+  room.events=[...room.events,...batch];
+  save();
+}
+export function receive() {
+  switchTo('lobby');
+  const {room,user}=current();
+  if(room.events.some(m=>m.id==='A3')) return false;
+  const letter={...seed[2],time:Math.max(seed[2].time,room.events.at(-1).time+1000)};
+  if(state.account==='me' && !user.draft.reply) user.draft.reply='A3';
+  append([letter]);
+  return true;
+}
+const seq=()=> 'msg-'+(++state.serial);
+export function submit() {
+  const {key,room,user,account}=current();
+  const {text,reply,photo,sticker,tone,mentions}=user.draft;
+  if((!text.trim() && !photo && !sticker) || (photo && !photo.src)) return;
+  let id=seq();
+  if(key==='lobby' && account==='me') {
+    if(reply==='A3' && !room.events.some(m=>m.id==='A4')) id='A4';
+    if(reply==='A4' && photo && !room.events.some(m=>m.id==='A5')) id='A5';
+  }
+  const body=[photo && '[图片] '+photo.alt,sticker && '[贴纸] '+sticker.alt,text.trim()].filter(Boolean).join('\n');
+  const time=Math.max(today,room.events.at(-1).time)+60000;
+  const entry=message(id,account,time,body,{reply,photo,sticker,tone:tones[tone]?tone:0,
+    mentions:mentions.filter(k=>text.includes('@'+people[k].name))});
+  user.draft=blank();
+  append([entry]);
+  return id;
+}
+export function retract(id) {
+  const {key,room,account}=current();
+  const m=lookup(room,id);
+  if(!m || (account!==m.sender && account!=='me')) return;
+  revoke(m.photo);
+  room.events=room.events.map(row=>row.id===id?{id,time:m.time,kind:'redacted',body:'一条消息已撤回'}:row);
+  if(room.pin===id) room.pin=null;
+  for(const group of Object.values(state.users)) {
+    const u=group[key];
+    u.stars=u.stars.filter(x=>x!==id);
+    if(u.draft.reply===id) u.draft.reply=null;
+    if(u.bookmark===id) u.bookmark=room.events.slice(room.events.findIndex(e=>e.id===id)+1).find(visible)?.id;
+  }
+  save();
+}
+export function pin(id) {
+  const {room,account}=current();
+  if(account!=='me' || !lookup(room,id)) return;
+  room.pin=room.pin===id?null:id;
+  append([message(seq(),account,room.events.at(-1).time+1000,room.pin?'房主置顶了一条消息':'房主取消了置顶',{kind:'system'})]);
+}
+export function simulate(type) {
+  const {room,key}=current();
+  const time=room.events.at(-1).time;
+  const friend=key==='lobby'?'cheng':'orange';
+  if(type==='branch') {
+    if(key!=='lobby'||!lookup(room,'A2')||room.events.some(m=>m.id==='A6')) return;
+    append([message('A6','yu',time+60000,'开灯前那张也想看',{reply:'A2'})]);
+  } else if(type==='midnight') {
+    const midnight=Date.parse(day(time).replaceAll('.','-')+'T00:00:00+08:00')+86400000;
+    append([message(seq(),friend,midnight-1,'晚安，明天见。'),message(seq(),'moon',midnight+1000,'已经是明天啦。')]);
+  } else {
+    const lines=['刚下课。','窗户上起雾了。','画一只小猫吧！','好呀。','给它加两撇胡子。','我带了蛋糕。','还有热可可！','分我一口。','先把手暖热。','明天也来吧。'];
+    append(Array.from({length:20},(_,i)=>message(seq(),i%4<2?friend:'moon',time+i*3000+1000,lines[i%10])));
+  }
 }
