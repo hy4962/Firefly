@@ -1,0 +1,161 @@
+/* 放学后茶会！ · 单源设计变量（01 样片）
+ * 画面取舍：70% 干净的界面 / 20% 漫画与设备质感 / 10% 场景与彩蛋
+ */
+
+:root {
+	/* 核心纸本与墨线 */
+	--paper: #fff8e9;
+	--paper-soft: #fffcf5;
+	--bubble: #fffefa;
+	--ink: #292433;
+	--ink-soft: #5c5368;
+	--ink-muted: #7c7288;
+
+	/* 主题四色 */
+	--amber: #ffc45d;
+	--amber-deep: #f09e2a;
+	--amber-glow: rgba(255, 196, 93, 0.34);
+	--pink: #ff90b4;
+	--pink-hi: #ffd1e0;
+	--pink-shade: #d95d89;
+	--mint: #a5e4cc;
+	--mint-deep: #5ab697;
+
+	/* 翻盖机 LCD 单色屏 */
+	--lcd-bg: #c9dcb8;
+	--lcd-bg-lit: #e0f0c6;
+	--lcd-ink: #344c3b;
+	--lcd-mid: #617d63;
+	--lcd-soft: #9bb894;
+
+	/* 夜空与星光 */
+	--sky: #14152e;
+	--sky-mid: #1d2042;
+	--sky-horizon: #2d2750;
+	--moon: #f3e8d3;
+	--star-warm: #ffd18c;
+	--star-dim: #9aa0c8;
+
+	/* 粗墨线与硬阴影 */
+	--line-lg: 3px solid var(--ink);
+	--line-md: 2px solid var(--ink);
+	--line-sm: 1px solid rgba(41, 36, 51, 0.22);
+	--shadow-sm: 2px 2px 0 var(--ink);
+	--shadow-md: 4px 4px 0 var(--ink);
+	--shadow-lg: 6px 6px 0 var(--ink);
+
+	/* 圆角 */
+	--r-card: 18px;
+	--r-bubble: 18px;
+	--r-pill: 999px;
+
+	/* 字体与阅读韵律 */
+	--font-sans: "Microsoft YaHei UI", "PingFang SC", "Noto Sans SC", "Noto Sans CJK SC", system-ui, -apple-system, sans-serif;
+	--font-mono: ui-monospace, "Cascadia Mono", "SFMono-Regular", Consolas, monospace;
+	--text-body: 16px;
+	--leading-body: 1.68;
+
+	/* 动效曲线与时长 */
+	--ease-spring: cubic-bezier(0.22, 1.15, 0.36, 1);
+	--ease-out: cubic-bezier(0.2, 0.85, 0.25, 1);
+	--t-fast: 160ms;
+	--t-mid: 320ms;
+	--t-slow: 620ms;
+
+	/* 最小触控热区 */
+	--tap-min: 44px;
+}
+
+*,
+*::before,
+*::after {
+	box-sizing: border-box;
+}
+
+html,
+body {
+	margin: 0;
+	padding: 0;
+	min-height: 100%;
+	background: var(--paper);
+	color: var(--ink);
+	font-family: var(--font-sans);
+	font-size: var(--text-body);
+	line-height: var(--leading-body);
+	-webkit-font-smoothing: antialiased;
+	overflow-x: hidden;
+}
+
+/* 开灯后的极克制傍晚暖晕（仅在用户点亮台灯后轻柔浮现） */
+body::before {
+	content: "";
+	position: fixed;
+	inset: 0;
+	pointer-events: none;
+	z-index: 0;
+	background:
+		radial-gradient(640px 420px at 82% 84%, rgba(255, 196, 93, 0.22), transparent 72%),
+		radial-gradient(500px 320px at 22% 14%, rgba(255, 180, 90, 0.1), transparent 70%);
+	opacity: 0;
+	transition: opacity 720ms var(--ease-out);
+}
+
+body.lamp-is-on::before {
+	opacity: 1;
+}
+
+button,
+input,
+textarea {
+	font: inherit;
+	color: inherit;
+}
+
+button {
+	cursor: pointer;
+	border: 0;
+	background: none;
+	padding: 0;
+	touch-action: manipulation;
+}
+
+button:focus-visible,
+textarea:focus-visible,
+input:focus-visible,
+a:focus-visible,
+[tabindex]:focus-visible {
+	outline: 3px solid #3c6ec4;
+	outline-offset: 2px;
+}
+
+[hidden] {
+	display: none !important;
+}
+
+/* 像素数字与外屏标签 */
+.px-label {
+	font-family: var(--font-mono);
+	font-variant-numeric: tabular-nums;
+	letter-spacing: 0.04em;
+}
+
+/* 减少动态效果全局尊严适配 */
+@media (prefers-reduced-motion: reduce) {
+	*,
+	*::before,
+	*::after {
+		animation-duration: 0.01ms !important;
+		animation-iteration-count: 1 !important;
+		transition-duration: 0.01ms !important;
+		scroll-behavior: auto !important;
+	}
+}
+
+.reduce-motion *,
+.reduce-motion *::before,
+.reduce-motion *::after {
+	animation-duration: 0.01ms !important;
+	animation-iteration-count: 1 !important;
+	transition-duration: 0.01ms !important;
+	scroll-behavior: auto !important;
+}
