@@ -10,7 +10,7 @@
 
   export let sample;
   setup(sample);
-  let page='blog', folded=true, pulse=false, selected, beforeSky, fail=false;
+  let page='blog', folded=true, phonePose='closed', phoneHidden=false, pulse=false, selected, beforeSky, fail=false;
   let comic, pocket, launch, read, returnFocus, origin, notice='', timer;
   const narrow=matchMedia('(max-width: 760px)');
   $: room=$session.data[$session.key];
@@ -44,16 +44,31 @@
   }
   async function openPhone() {
     if(narrow.matches) return enter();
-    folded=false;
+    phoneHidden=false;
+    phonePose='half'; folded=false;
+    await tick();
+    pocket?.focus();
+  }
+  async function expandPhone() {
+    if(narrow.matches) return enter();
+    phoneHidden=false;
+    phonePose='full'; folded=false;
     await tick();
     pocket?.focus();
   }
   async function closePhone() {
-    folded=true;
+    phonePose='closed'; folded=true;
     pulse=false;
     await tick();
     pocket?.focus();
   }
+  async function stowPhone() {
+    phonePose='stowed'; folded=true; pulse=false;
+    await tick();
+    pocket?.focus();
+  }
+  function hidePhone() { phoneHidden=true; phonePose='stowed'; folded=true; pulse=false; }
+  async function restorePhone() { phoneHidden=false; phonePose='closed'; folded=true; await tick(); pocket?.focus(); }
   async function send() {
     if(fail) {
       fail=false; user.draft.failed=true; save(); return;
@@ -66,7 +81,7 @@
   }
   async function enter() {
     origin=document.activeElement;
-    folded=true; pulse=false; page='comic';
+    phonePose='closed'; folded=true; pulse=false; page='comic';
     await tick();
     comic.resume();
   }
@@ -97,7 +112,7 @@
     if(!lookup(room,id)) return toast('原消息已不可用');
     if(page!=='comic') {
       if(page==='blog'||beforeSky==='blog') origin=returnFocus || document.activeElement;
-      folded=true; pulse=false;
+      phonePose='closed'; folded=true; pulse=false;
       page='comic';
       await tick();
       await comic.resume(false);
@@ -132,7 +147,7 @@
 
 
   function reset() {
-    resetAll(); folded=true; pulse=false; fail=false; notice='';
+    resetAll(); phoneHidden=false; phonePose='closed'; folded=true; pulse=false; fail=false; notice='';
     comic.reset(); read.scrollTop=0; launch.focus();
   }
   function escape(e) {
@@ -173,7 +188,7 @@
       </article>
     </div>
   </main>
-  <Phone bind:this={pocket} {folded} {pulse} {openPhone} {closePhone} {enter} {send} {sky} {locate}/>
+  <Phone bind:this={pocket} {folded} {pulse} pose={phonePose} hiddenPhone={phoneHidden} {openPhone} {closePhone} {expandPhone} {stowPhone} {hidePhone} {restorePhone} {enter} {send} {sky} {locate}/>
 </div>
 <section class="reader" class:dark={$session.dark} hidden={page!=='comic'} aria-label="连载漫画">
   <Comic bind:this={comic} {graph} {locate} {send} {favorite} {leave} {sky} {toast} bind:fail/>
