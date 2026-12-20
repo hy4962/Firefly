@@ -35,6 +35,9 @@ button svg{flex:none}
 .demo{font-size:12px;letter-spacing:1.4px;color:#766c73;border-left:1px solid #c8beba;padding-left:19px}
 .reset{margin-left:auto;font-size:14px;color:#605566}
 .reset:hover,.back:hover{color:#af3159}
+.radio-launch{min-height:36px;padding:3px 10px;border:2px solid var(--ink);border-radius:10px;background:#a5e4cc;box-shadow:2px 2px var(--ink);font-size:13px}.radio-launch span:first-child{font-size:19px}.radio-launch:hover{background:#ffdc87}
+.reader-radio{position:absolute;right:24px;top:92px;z-index:3;min-height:38px;border:2px solid var(--ink);border-radius:10px;background:#a5e4cc;box-shadow:2px 3px var(--ink);font-size:13px}.reader-radio:hover{background:#ffdc87}
+.radio-modal{position:fixed;inset:0;z-index:20;display:grid;place-items:center;padding:24px;background:#29243366;backdrop-filter:blur(3px)}.radio-modal .radio-desk{width:min(480px,calc(100vw - 28px));max-height:min(760px,calc(100dvh - 34px));box-shadow:6px 7px var(--ink);border-width:3px}.radio-close{position:absolute;top:max(14px,calc(50% - min(380px,45dvh)));right:max(14px,calc(50% - min(240px,46vw)));z-index:2;width:40px;height:40px;min-width:40px;border:2px solid var(--ink);border-radius:50%;background:var(--paper);font-size:25px;line-height:1}.radio-close:hover{background:var(--gold)}
 .reading,.history{overflow:auto;overscroll-behavior:contain;min-height:0;flex:1}
 .layout{max-width:1150px;margin:auto;padding:40px 26px 100px}
 article{width:calc(100% - 310px);padding:40px 48px 60px;background:var(--white);border:var(--line);border-radius:13px;box-shadow:4px 5px var(--ink);position:relative}
@@ -80,6 +83,7 @@ textarea:focus-visible{outline-offset:1px}
   .pins:before,.pins:after{width:22px;height:4px}
   .pins:after{width:18px}
   .send{padding-inline:12px}
+  .radio-launch span:last-child,.reader-radio span{display:none}.radio-launch{padding:2px 8px}.reader-radio{right:13px;top:72px}.radio-modal{padding:10px}.radio-close{top:8px;right:8px}
 }
 @media(prefers-reduced-motion:reduce){
   *,*:before,*:after{animation:none!important;transition:none!important;scroll-behavior:auto!important}

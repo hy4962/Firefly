@@ -5,12 +5,14 @@
   import Phone from './Phone.svelte';
   import Comic from './Comic.svelte';
   import Night from './Night.svelte';
+  import RadioDesk from './RadioDesk.svelte';
   import { session, setup, save, receive as deliver, submit, resetAll, lookup, nameStar, saveDiscussion, removeDiscussion } from './story.js';
   import { constellations } from './constellations.js';
+  import { resetRadio } from './radio.js';
 
   export let sample;
   setup(sample);
-  let page='blog', folded=true, phonePose='closed', phoneHidden=false, pulse=false, selected, beforeSky, skyScope='current', fail=false;
+  let page='blog', folded=true, phonePose='closed', phoneHidden=false, pulse=false, selected, beforeSky, skyScope='current', fail=false, radioOpen=false;
   let comic, pocket, launch, read, returnFocus, origin, notice='', timer;
   const narrow=matchMedia('(max-width: 760px)');
   $: room=$session.data[$session.key];
@@ -157,7 +159,7 @@
 
 
   function reset() {
-    resetAll(); phoneHidden=false; phonePose='closed'; folded=true; pulse=false; fail=false; notice='';
+    resetAll(); resetRadio(); phoneHidden=false; phonePose='closed'; folded=true; pulse=false; fail=false; notice=''; radioOpen=false;
     comic.reset(); read.scrollTop=0; launch.focus();
   }
   function escape(e) {
@@ -171,6 +173,7 @@
   <header class="bar"><div class="barinner">
     <div class="logo"><img src="/cup.svg" alt="">折腾进行时</div>
     <span class="demo">本地样片</span>
+    <button class="radio-launch" aria-label="打开点歌台" on:click={() => radioOpen = true}><span>♫</span><span>点歌台</span></button>
     <button class="reset" aria-label="重置演示" title="重置演示" on:click={reset}><Reset size={17}/><span>重置</span></button>
     <button class="key launch" bind:this={launch} on:click={receive}><Mail size={19}/>{erased?'进入茶室':arrived?'查看来信':'阿澄来信'}</button>
   </div></header>
@@ -202,8 +205,10 @@
 </div>
 <section class="reader" class:dark={$session.dark} hidden={page!=='comic'} aria-label="连载漫画">
   <Comic bind:this={comic} {graph} {locate} {send} {favorite} {leave} {sky} {toast} bind:fail/>
+  <button class="reader-radio" aria-label="打开点歌台" on:click={() => radioOpen = true}>♫ <span>点歌台</span></button>
 </section>
 {#if page==='night'}
   <Night {graph} {stars} {user} scope={skyScope} bind:selected {locate} {leave} {favorite} rename={rename} saveDiscussion={keepDiscussion} removeDiscussion={(id)=>removeDiscussion(id)}/>
 {/if}
+{#if radioOpen}<div class="radio-modal" role="dialog" aria-label="点歌台"><button class="radio-close" aria-label="关闭点歌台" on:click={() => radioOpen = false}>×</button><RadioDesk roomKey={$session.key} onToast={toast}/></div>{/if}
 {#if notice}<div class="toast" role="status">{notice}</div>{/if}
