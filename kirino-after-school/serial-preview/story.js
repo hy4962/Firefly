@@ -1,7 +1,7 @@
 import { writable } from 'svelte/store';
 import { fixtures, message, people, rooms, today, tones } from './samples.js';
 
-const storageKey='firefly.demo.serial.02.v2';
+const storageKey='firefly.demo.serial.04.v1';
 const date = new Intl.DateTimeFormat('zh-CN',{ timeZone:'Asia/Shanghai',
   hourCycle:'h23', hour:'2-digit', minute:'2-digit' });
 export const clock = ms => date.format(ms);
@@ -16,7 +16,7 @@ export const lookup=(room,id)=>room.events.find(m=>m.id===id && visible(m));
 export const session=writable();
 let state, seed;
 function personal(room) {
-  return {draft:blank(),stars:[],read:room.events.at(-1).id,bookmark:null,reading:null};
+  return {draft:blank(),stars:[],names:{},discussions:{},read:room.events.at(-1).id,bookmark:null,reading:null};
 }
 function profile(account) {
   return state.users[account] ??= Object.fromEntries(Object.entries(state.data).map(([k,r])=>[k,personal(r)]));
@@ -37,6 +37,11 @@ export function setup(sample,reset=false) {
   let stored;
   if(!reset) try { stored=JSON.parse(sessionStorage.getItem(storageKey)); } catch {}
   state=stored ?? {key:'lobby',account:'me',data:{lobby:fixtures('lobby',seed),local:fixtures('local',seed)},users:{},mode:'comic',dark:false,sound:false,serial:0};
+  for (const profiles of Object.values(state.users || {})) for (const user of Object.values(profiles || {})) {
+    user.names ??= {};
+    user.discussions ??= {};
+    user.stars ??= [];
+  }
   profile(state.account);
   save();
 }
@@ -70,7 +75,31 @@ export function append(batch) {
     if(state.sound) chime();
     if(!user.bookmark || room.events.at(-1).id===user.read) user.bookmark=start.id;
   }
-  room.events=[...room.events,...batch];
+  room.events=[...room.events,...batch.filter(m=>m?.id && !room.events.some(row=>row.id===m.id))];
+  save();
+}
+
+export function nameStar(id, name) {
+  const { user, room } = current();
+  if (!lookup(room, id)) return false;
+  const clean = String(name || '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 28);
+  if (clean) user.names[id] = clean;
+  else delete user.names[id];
+  save();
+  return true;
+}
+
+export function saveDiscussion(id) {
+  const { user, room } = current();
+  if (!lookup(room, id)) return false;
+  user.discussions[id] = { root: id, cursor: room.events.at(-1)?.id || id, savedAt: Date.now() };
+  save();
+  return true;
+}
+
+export function removeDiscussion(id) {
+  const { user } = current();
+  delete user.discussions[id];
   save();
 }
 export function receive() {
@@ -122,11 +151,12 @@ export function pin(id) {
   append([message(seq(),account,room.events.at(-1).time+1000,room.pin?'房主置顶了一条消息':'房主取消了置顶',{kind:'system'})]);
 }
 export function simulate(type) {
-  const {room,key}=current();
+  const {room,key,user}=current();
   const time=room.events.at(-1).time;
   const friend=key==='lobby'?'cheng':'orange';
   if(type==='branch') {
     if(key!=='lobby'||!lookup(room,'A2')||room.events.some(m=>m.id==='A6')) return;
+    if (!user.discussions?.A2 && !user.stars?.length) return;
     append([message('A6','yu',time+60000,'开灯前那张也想看',{reply:'A2'})]);
   } else if(type==='midnight') {
     const midnight=Date.parse(day(time).replaceAll('.','-')+'T00:00:00+08:00')+86400000;

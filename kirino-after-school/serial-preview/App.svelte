@@ -5,12 +5,12 @@
   import Phone from './Phone.svelte';
   import Comic from './Comic.svelte';
   import Night from './Night.svelte';
-  import { session, setup, save, receive as deliver, submit, resetAll, lookup } from './story.js';
+  import { session, setup, save, receive as deliver, submit, resetAll, lookup, nameStar, saveDiscussion, removeDiscussion } from './story.js';
   import { constellations } from './constellations.js';
 
   export let sample;
   setup(sample);
-  let page='blog', folded=true, phonePose='closed', phoneHidden=false, pulse=false, selected, beforeSky, fail=false;
+  let page='blog', folded=true, phonePose='closed', phoneHidden=false, pulse=false, selected, beforeSky, skyScope='current', fail=false;
   let comic, pocket, launch, read, returnFocus, origin, notice='', timer;
   const narrow=matchMedia('(max-width: 760px)');
   $: room=$session.data[$session.key];
@@ -101,6 +101,7 @@
   }
   function sky(e,id) {
     beforeSky=page;
+    skyScope=id ? 'thread' : 'mine';
     returnFocus=e.currentTarget;
     selected=id || stars.at(-1) || (arrived && lookup(room,'A3')?'A3':room.events.findLast(m=>!m.kind)?.id);
     if(!selected) return toast('这里还没有可看的消息');
@@ -143,6 +144,15 @@
       spark.remove();
       target.animate([{transform:'scale(1)'},{transform:'scale(1.45)'},{transform:'scale(1)'}],{duration:320});
     };
+  }
+
+  function rename(id, value) {
+    if (!nameStar(id, value)) toast('这颗星已经不可用');
+  }
+
+  function keepDiscussion(id) {
+    if (!saveDiscussion(id)) return toast('原消息已不可用');
+    toast('已保存这段讨论 · 只属于当前账号');
   }
 
 
@@ -194,6 +204,6 @@
   <Comic bind:this={comic} {graph} {locate} {send} {favorite} {leave} {sky} {toast} bind:fail/>
 </section>
 {#if page==='night'}
-  <Night {graph} {stars} bind:selected {locate} {leave}/>
+  <Night {graph} {stars} {user} scope={skyScope} bind:selected {locate} {leave} {favorite} rename={rename} saveDiscussion={keepDiscussion} removeDiscussion={(id)=>removeDiscussion(id)}/>
 {/if}
 {#if notice}<div class="toast" role="status">{notice}</div>{/if}

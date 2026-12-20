@@ -1,7 +1,7 @@
 <script>
   import { tick } from 'svelte';
   import X from 'lucide-svelte/icons/x';
-  import { session, chime, pin, retract, save, revoke, simulate, lookup, visible, day, clock, chapter } from './story.js';
+  import { session, chime, pin, retract, save, revoke, simulate, lookup, visible, day, clock, chapter, saveDiscussion } from './story.js';
   import { people, rooms, stickers, photos, tones } from './samples.js';
   export let room,user,account,roomKey,days,previous,change,locate,toast,focusInput,showTyping,fail,delay,epoch,toggle,latest,sky;
   let dialog, title='', item, query='', search, person, file, date, upload=0, filter='全部';
@@ -156,7 +156,8 @@
       <button on:click={()=>run(showTyping)}>阿澄正在输入</button>
       <button aria-pressed={fail} on:click={()=>{fail=!fail;close()}}>下次发送失败</button>
       <button aria-pressed={!!delay} on:click={()=>{delay=delay?0:3200;close()}}>慢图片 · 3.2 秒</button>
-      <button disabled={roomKey!=='lobby'||!user.stars.length||!lookup(room,'A2')||!!lookup(room,'A6')} on:click={()=>run(()=>simulate('branch'))}>投递 A6 · 收藏后可用</button>
+      <button disabled={roomKey!=='lobby'||!lookup(room,'A2')} on:click={()=>run(()=>saveDiscussion('A2'))}>保存 A2 讨论 · 仅当前账号</button>
+      <button disabled={roomKey!=='lobby'||!user.discussions?.A2||!!lookup(room,'A6')} on:click={()=>run(()=>simulate('branch'))}>投递 A6 · 保存讨论后可用</button>
     {:else if title==='附件与语气'}
       <div class="choices">
         <button on:click={()=>file.click()}>本地图片</button><button on:click={()=>open('相册')}>相册</button>
