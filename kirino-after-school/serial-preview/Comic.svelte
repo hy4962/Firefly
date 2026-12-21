@@ -14,7 +14,7 @@
   import Phone from './Phone.svelte';
   import Charm from './Charm.svelte';
   import Panel from './Panel.svelte';
-  import { day, chapter, lookup, session, save, switchTo, visible } from './story.js';
+  import { day, chapter, lookup, session, save, switchTo, visible, loaded, loadOlder, loadDate } from './story.js';
   import { people, rooms } from './samples.js';
   import { paginate, reader } from './timeline.js';
   export let graph, locate, send, favorite, leave, sky, toast, fail;
@@ -25,7 +25,7 @@
   $: account=$session.account;
   $: room=$session.data[key];
   $: user=$session.users[account][key];
-  $: events=room.events;
+  $: events=loaded(room);
   $: pin=lookup(room,room.pin);
   $: book=paginate(events,user.bookmark);
   // A page boundary must not start halfway through a shared avatar.
@@ -52,12 +52,14 @@
     return ()=>{ port.destroy(); clearTimeout(fade); clearTimeout(expiry); };
   });
   async function more() {
-    if(loading||!index) return;
+    if(loading||!index || !room.loadedIds?.length || room.loadedIds[0]===room.events[0]?.id) return;
     loading=true;
     const point=port.point;
     const generation=epoch;
-    index=Math.max(0,index-36);
+    const oldLength=events.length;
+    loadOlder(key,36);
     await tick();
+    index += Math.max(0,events.length-oldLength);
     if(generation===epoch) port.restore(point);
     loading=false;
   }
@@ -111,6 +113,14 @@
   function latest() {
     if(!following) origin=port.point;
     port.restore({following:true});
+  }
+
+  async function dateLocate(date) {
+    const result=loadDate(key,date);
+    if(!result.found) return toast('这天没有聊天记录');
+    await tick();
+    const target=result.events.find(event => visible(event) && day(event.time)===date);
+    if(target) locate(target.id);
   }
   export function sent(id) {
     latest();
@@ -198,5 +208,5 @@
     </div>
   {/if}
 </div>
-<Panel bind:this={panel} {room} {user} {account} roomKey={key} days={book.days} {previous} {change} {locate}
+<Panel bind:this={panel} {room} {user} {account} roomKey={key} days={book.days} {previous} {change} {locate} {dateLocate}
   {toast} {focusInput} {showTyping} bind:fail bind:delay {epoch} {toggle} {latest} {sky}/>

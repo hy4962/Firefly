@@ -6,7 +6,7 @@
   import Comic from './Comic.svelte';
   import Night from './Night.svelte';
   import RadioDesk from './RadioDesk.svelte';
-  import { session, setup, save, receive as deliver, submit, resetAll, lookup, nameStar, saveDiscussion, removeDiscussion } from './story.js';
+  import { session, setup, save, receive as deliver, submit, resetAll, lookup, loaded, loadContext, nameStar, saveDiscussion, removeDiscussion } from './story.js';
   import { constellations } from './constellations.js';
   import { resetRadio } from './radio.js';
 
@@ -20,10 +20,11 @@
   $: stars=user.stars;
   $: arrived=!!lookup($session.data.lobby,'A3');
   $: erased=!arrived && $session.data.lobby.events.some(m=>m.id==='A3');
-  let lastEvents, graph;
-  $: if(lastEvents!==room.events) {
+  let lastEvents, lastLoadedKey='', graph;
+  $: if(lastEvents!==room.events || lastLoadedKey !== room.loadedIds?.join('|')) {
     lastEvents=room.events;
-    graph=constellations(lastEvents);
+    lastLoadedKey=room.loadedIds?.join('|') || '';
+    graph=constellations(loaded(room));
   }
   onMount(()=>{
     const viewport=window.visualViewport;
@@ -112,7 +113,13 @@
     page='night';
   }
   async function locate(id) {
-    if(!lookup(room,id)) return toast('原消息已不可用');
+    if(!lookup(room,id)) return toast('这条消息暂时无法查看');
+    if(!room.loadedIds?.includes(id)) {
+      const result=loadContext($session.key,id,24);
+      if(!result.found) return toast('这条消息暂时无法查看');
+      toast('已找回旧现场');
+      await tick();
+    }
     if(page!=='comic') {
       if(page==='blog'||beforeSky==='blog') origin=returnFocus || document.activeElement;
       phonePose='closed'; folded=true; pulse=false;

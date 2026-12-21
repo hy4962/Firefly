@@ -1,14 +1,14 @@
 <script>
   import { tick } from 'svelte';
   import X from 'lucide-svelte/icons/x';
-  import { session, chime, pin, retract, save, revoke, simulate, lookup, visible, day, clock, chapter, saveDiscussion } from './story.js';
+  import { session, chime, pin, retract, save, revoke, simulate, lookup, visible, day, clock, chapter, saveDiscussion, search as searchHistory } from './story.js';
   import { people, rooms, stickers, photos, tones } from './samples.js';
-  export let room,user,account,roomKey,days,previous,change,locate,toast,focusInput,showTyping,fail,delay,epoch,toggle,latest,sky;
+  export let room,user,account,roomKey,days,previous,change,locate,dateLocate,toast,focusInput,showTyping,fail,delay,epoch,toggle,latest,sky;
   let dialog, title='', item, query='', search, person, file, date, upload=0, filter='全部';
   $: draft=user.draft;
   $: pinned=lookup(room,room.pin);
-  $: matches=title!=='搜索' ? [] : room.events.filter(m=>visible(m) && (filter==='全部'||(filter==='图片'?m.photo:user.stars.includes(m.id))) &&
-    (m.body+' '+m.name).toLowerCase().includes(query.trim().toLowerCase())).reverse();
+  $: matches=title!=='搜索' ? [] : searchHistory(roomKey, query, { media: filter==='图片' ? 'image' : undefined })
+    .filter(m=>filter!=='收藏' || user.stars.includes(m.id)).slice().reverse();
   export function opened(){return dialog?.open}
   export async function open(name,m) {
     item=m;
@@ -73,6 +73,7 @@
   function chooseDate() {
     const target=days.find(m=>day(m.time).replaceAll('.','-')===date);
     if(target) run(()=>locate(target.id));
+    else if(dateLocate) run(()=>dateLocate(date));
   }
 </script>
 <dialog bind:this={dialog} aria-label={title} class:viewer={title==='查看图片'} on:close={()=>{upload++; if(!dialog.open)clear()}}>
@@ -130,12 +131,12 @@
     {:else if title==='搜索'}
       <input type="search" aria-label="搜索本房消息" placeholder="搜索本房的原文或昵称" bind:this={search} bind:value={query}/>
       <div class="choices">{#each ['全部','图片','收藏'] as f}<button aria-pressed={filter===f} on:click={()=>filter=f}>{f}</button>{/each}</div>
-      <p>{rooms[roomKey].name} · {matches.length} 条</p>
+      <p>{rooms[roomKey].name} · {matches.length} 条 · 已查历史索引</p>
       {#each matches as m (m.id)}
         <button class="result" on:click={()=>run(()=>locate(m.id))}><small>{day(m.time)} · {m.name}</small><span>{m.body}</span></button>
       {/each}
     {:else if title==='每日一话'}
-      <p>上海时间 · 只列有聊天的日子</p>
+      <p>上海时间 · 已载入日期优先，空白日期会查历史索引</p>
       <input type="date" aria-label="按日期查找" bind:value={date} on:change={()=>tick().then(chooseDate)}/>
       {#if date && !days.some(m=>day(m.time).replaceAll('.','-')===date)}<p>这天没有聊天记录</p>{/if}
       <div class="choices"><button disabled={!previous} on:click={()=>run(()=>locate(previous.id))}>上一活跃日</button><button on:click={()=>run(()=>latest())}>回最新</button></div>

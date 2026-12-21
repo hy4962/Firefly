@@ -1,7 +1,8 @@
 import { writable } from 'svelte/store';
 import { fixtures, message, people, rooms, today, tones } from './samples.js';
+import { contextWindow, cursorAt, dateWindow, echoPage, historyPage, searchHistory, replyIndex, redact } from './history.js';
 
-const storageKey='firefly.demo.serial.04.v1';
+const storageKey='firefly.demo.serial.06.v1';
 const date = new Intl.DateTimeFormat('zh-CN',{ timeZone:'Asia/Shanghai',
   hourCycle:'h23', hour:'2-digit', minute:'2-digit' });
 export const clock = ms => date.format(ms);
@@ -13,6 +14,11 @@ export function chapter(ms) {
 export const blank=()=>({text:'',reply:null,mentions:[],tone:0});
 export const visible=m=>m && !m.kind;
 export const lookup=(room,id)=>room.events.find(m=>m.id===id && visible(m));
+export const loaded=(room)=> {
+  const ids = new Set(room.loadedIds || room.events.map(event => event.id));
+  return room.events.filter(event => ids.has(event.id));
+};
+export const isLoaded=(room,id)=>new Set(room.loadedIds || room.events.map(event => event.id)).has(id);
 export const session=writable();
 let state, seed;
 function personal(room) {
@@ -37,6 +43,10 @@ export function setup(sample,reset=false) {
   let stored;
   if(!reset) try { stored=JSON.parse(sessionStorage.getItem(storageKey)); } catch {}
   state=stored ?? {key:'lobby',account:'me',data:{lobby:fixtures('lobby',seed),local:fixtures('local',seed)},users:{},mode:'comic',dark:false,sound:false,serial:0};
+  for (const room of Object.values(state.data)) {
+    room.loadedIds ??= room.events.slice(-120).map(event => event.id);
+    room.historyCursor ??= room.loadedIds[0] || null;
+  }
   for (const profiles of Object.values(state.users || {})) for (const user of Object.values(profiles || {})) {
     user.names ??= {};
     user.discussions ??= {};
@@ -76,7 +86,59 @@ export function append(batch) {
     if(!user.bookmark || room.events.at(-1).id===user.read) user.bookmark=start.id;
   }
   room.events=[...room.events,...batch.filter(m=>m?.id && !room.events.some(row=>row.id===m.id))];
+  room.loadedIds=[...(room.loadedIds || []), ...batch.filter(m=>m?.id).map(m=>m.id).filter(id=>!room.loadedIds?.includes(id))];
   save();
+}
+
+function mergeLoaded(room, events) {
+  const ids = new Set(room.loadedIds || []);
+  for (const event of events || []) if (event?.id) ids.add(event.id);
+  room.loadedIds = room.events.filter(event => ids.has(event.id)).map(event => event.id);
+  room.historyCursor = room.loadedIds[0] || null;
+  save();
+  return loaded(room);
+}
+
+export function loadOlder(roomKey=state.key, limit=36) {
+  const room = state.data[roomKey];
+  if (!room) return { events: [], hasMoreBefore: false };
+  const visibleEvents = loaded(room);
+  const first = visibleEvents[0];
+  const index = first ? room.events.findIndex(event => event.id === first.id) : room.events.length;
+  const page = historyPage(room.events, { before: index > 0 ? cursorAt(index) : null, limit });
+  mergeLoaded(room, page.events);
+  return { ...page, events: loaded(room), added: page.events.length };
+}
+
+export function loadContext(roomKey=state.key, eventId, radius=24) {
+  const room = state.data[roomKey];
+  if (!room) return { found: false, events: [] };
+  const result = contextWindow(room.events, eventId, radius);
+  if (result.found) mergeLoaded(room, result.events);
+  return { ...result, events: loaded(room) };
+}
+
+export function loadDate(roomKey=state.key, date) {
+  const room = state.data[roomKey];
+  if (!room) return { found: false, events: [] };
+  const result = dateWindow(room.events, date, day);
+  if (result.found) mergeLoaded(room, result.events);
+  return { ...result, events: loaded(room) };
+}
+
+export function search(roomKey=state.key, query, options={}) {
+  const room = state.data[roomKey];
+  return room ? searchHistory(room.events, query, options) : [];
+}
+
+export function echoes(roomKey=state.key, eventId, options={}) {
+  const room = state.data[roomKey];
+  return room ? echoPage(room.events, eventId, options) : { events: [], directReplies: 0, descendants: 0, complete: false, nextCursor: null };
+}
+
+export function replies(roomKey=state.key) {
+  const room = state.data[roomKey];
+  return room ? replyIndex(room.events) : replyIndex([]);
 }
 
 export function nameStar(id, name) {
@@ -134,7 +196,7 @@ export function retract(id) {
   const m=lookup(room,id);
   if(!m || (account!==m.sender && account!=='me')) return;
   revoke(m.photo);
-  room.events=room.events.map(row=>row.id===id?{id,time:m.time,kind:'redacted',body:'一条消息已撤回'}:row);
+  room.events=redact(room.events,id);
   if(room.pin===id) room.pin=null;
   for(const group of Object.values(state.users)) {
     const u=group[key];
