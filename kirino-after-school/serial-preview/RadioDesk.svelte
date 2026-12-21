@@ -31,7 +31,8 @@
   }
   function submitTicket() {
     const result = sendTicket({ recipient, action, trackIndex, noteText });
-    if (result?.duplicate) onToast('这张点歌券已经送过，避免重复排队');
+    if (result?.error) onToast(result.error);
+    else if (result?.duplicate) onToast('这张点歌券已经送过，避免重复排队');
     else { onToast(action === 'queue' ? '已排队并分享 · 收件人会收到提醒' : '已分享 · 不会自动开始播放'); noteText = ''; }
   }
   function selectTrack(index) { trackIndex = Number(index); chooseTrack(trackIndex); }

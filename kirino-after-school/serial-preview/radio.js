@@ -149,15 +149,21 @@ export function chooseTrack(index) {
 }
 export function sendTicket({ recipient = 'all', action = 'share', trackIndex = state.track, noteText = '' } = {}) {
   const { room, account } = current();
+  if (recipient !== 'all' && (!rooms[state.room]?.members.includes(recipient) || recipient === account)) {
+    return { error: '收件人不在当前房间' };
+  }
+  if (!['share','queue'].includes(action)) return { error: '未知点歌动作' };
   const recipientName = recipient === 'all' ? '大家' : people[recipient]?.name || recipient;
   const chosen = tracks[trackIndex] || tracks[0];
-  const key = `${room.id}|${account}|${recipient}|${action}|${chosen.id}|${noteText.trim()}`;
+  const roomId = rooms[state.room]?.id || state.room;
+  const key = `${roomId}|${account}|${recipient}|${action}|${chosen.id}|${noteText.trim()}`;
   if (state.tickets.some(ticket => ticket.key === key)) return { duplicate: true };
-  const ticket = { id: `ticket-${Date.now()}-${state.tickets.length}`, key, room: state.room, sender: account, recipient, action, track: trackIndex, createdAt: Date.now(), status: 'sent' };
+  const txn = `ticket-${roomId}-${account}-${state.tickets.length + 1}`;
+  const ticket = { id: txn, txn, key, room: state.room, sender: account, recipient, action, track: trackIndex, createdAt: Date.now(), status: 'sent' };
   const body = action === 'queue'
     ? `点歌券｜《${chosen.title}》 · ${chosen.artist}｜排队并分享给${recipientName}${noteText ? `｜${noteText.trim()}` : ''}`
     : `点歌券｜《${chosen.title}》 · ${chosen.artist}｜仅分享给${recipientName}${noteText ? `｜${noteText.trim()}` : ''}`;
-  append([message(`RADIO-${state.tickets.length + 1}`, account, Math.max(today, room.events.at(-1)?.time || today) + 1000, body, { song: { ...chosen, to: recipientName, recipient, queue: action === 'queue', ticketId: ticket.id, action } })]);
+  append([message(`RADIO-${state.tickets.length + 1}`, account, Math.max(today, room.events.at(-1)?.time || today) + 1000, body, { song: { ...chosen, to: recipientName, recipient, queue: action === 'queue', ticketId: ticket.id, txn, action } })]);
   const queue = action === 'queue' ? [...state.queue, { ticketId: ticket.id, track: trackIndex, title: chosen.title, artist: chosen.artist, by: account }] : state.queue;
   set({ tickets: [...state.tickets, ticket], queue, lastError: '' });
   return ticket;
@@ -178,4 +184,4 @@ if (channel) channel.onmessage = event => {
   if (event.data.state) { state = { ...state, ...event.data.state, playing: event.data.state.owner === tabId ? event.data.state.playing : false }; radio.set(state); }
 };
 
-export function teardown() { stopEngine(); clearInterval(clockTimer); releaseOwner(); }
+export function teardown() { stopEngine(); clearInterval(clockTimer); releaseOwner(); try { channel?.close(); } catch {} }

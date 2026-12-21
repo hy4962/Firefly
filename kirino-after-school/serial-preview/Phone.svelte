@@ -16,6 +16,8 @@
   import Megaphone from 'lucide-svelte/icons/megaphone';
   import Moon from 'lucide-svelte/icons/moon-star';
   import Settings from 'lucide-svelte/icons/sliders-horizontal';
+  import Cloud from 'lucide-svelte/icons/cloud';
+  import Check from 'lucide-svelte/icons/check-check';
   import Palette from 'lucide-svelte/icons/palette';
   import Bell from 'lucide-svelte/icons/bell';
   import Rotate from 'lucide-svelte/icons/rotate-ccw';
@@ -25,7 +27,7 @@
   import Charm from './Charm.svelte';
   import Reply from './Reply.svelte';
   import RadioDesk from './RadioDesk.svelte';
-  import { clock, day, chapter, lookup, session, save, switchTo, simulate } from './story.js';
+  import { clock, day, chapter, lookup, session, save, switchTo, simulate, notifications, notificationSummaryFor, markNotificationSeen, syncToCloud, syncFromCloud, runMigrationDemo } from './story.js';
   import { people, rooms, today } from './samples.js';
 
   export let folded = true;
@@ -59,6 +61,7 @@
     ['board', '公告板', Megaphone, '#78e0e4'],
     ['fortune', '夜空', Moon, '#a991ef'],
     ['settings', '设置', Settings, '#b5c7de'],
+    ['sync', '设备同步', Cloud, '#80d7de'],
   ];
   const quickReplies = ['收到～', '我在看', '等我一下', '晚点回你'];
   const demoNotices = [
@@ -90,6 +93,9 @@
   $: sent = lookup(room, 'A4');
   $: parent = lookup(room, draft.reply);
   $: last = events.findLast(m => !m.kind);
+  $: inboxNotes = notifications(key, account);
+  $: inboxStats = notificationSummaryFor(account, key);
+  $: syncInfo = $session.users[account]?.[key]?.sync || {};
   $: letter = parent || (!dock && incoming && account === 'me' ? incoming : last);
   $: original = lookup(room, letter?.reply);
   $: currentTheme = themes.find(item => item.id === themeId) || themes[0];
@@ -103,10 +109,11 @@
     try {
       const value = JSON.parse(localStorage.getItem('firefly.phone.v3') || '{}');
       themeId = value.themeId || themeId;
-      wallpaper = value.wallpaper || wallpaper;
+      const legacyWallpaper = Number(localStorage.getItem('tea.wallpaper'));
+      wallpaper = value.wallpaper || (legacyWallpaper === 1 ? 'sunset' : legacyWallpaper === 2 ? 'night' : wallpaper);
       charm = value.charm || themes.find(item => item.id === themeId)?.charm || charm;
       ringtone = value.ringtone || ringtone;
-      reduced = !!value.reduced;
+      reduced = value.reduced === undefined ? localStorage.getItem('tea.reduce') === 'true' : !!value.reduced;
       quiet = !!value.quiet;
       sticker = value.sticker || sticker;
     } catch {}
@@ -161,6 +168,7 @@
     if (item.kind === 'many') simulate?.('burst');
   }
   function openNotice() {
+    if (!notification) notification = inboxNotes.find(item => !item.seen) || null;
     if (!notification) return setPose('half');
     if (notification.kind === 'song') activeApp = 'radio';
     else activeApp = 'inbox';
@@ -188,6 +196,24 @@
   }
   function switchRoom(id) { switchTo(id, account); activeApp = 'chat'; }
   function toggleQuiet() { quiet = !quiet; persist(); }
+  function openNotification(item) {
+    notification = item;
+    markNotificationSeen(item.id, key, account);
+    activeApp = 'inbox';
+    setPose('full');
+  }
+  function syncCloud() {
+    const result = syncToCloud(account);
+    showNotice({ id:'sync', kind:'sync', title:'个人库已同步', body:`${result.rooms} 个房间 · 可在另一台演示设备取回`, sender:account, room:'茶会云端', color:'#80d7de' });
+  }
+  function pullCloud() {
+    const result = syncFromCloud(account);
+    showNotice({ id:'pull', kind:'sync', title:result.found ? '另一台设备已接入' : '云端还没有这个账号', body:result.found ? '收藏、命名和来信进度已合并' : '先在另一台演示设备写入一次个人库', sender:account, room:'茶会云端', color:'#80d7de' });
+  }
+  function migrationDemo() {
+    const result = runMigrationDemo(key, account);
+    showNotice({ id:'migration', kind:'sync', title:'旧收藏迁移完成', body:`成功 ${result.imported} · 重复 ${result.duplicate} · 待确认 ${result.unresolved}`, sender:account, room:'个人库', color:'#ffd15d' });
+  }
   function changeWallpaper(value) { wallpaper = value; persist(); }
   function todayFortune() { return fortunes[(new Date().getDate() + stars.length) % fortunes.length]; }
   function handleKey(e) {
@@ -247,12 +273,13 @@
         {#if activeApp === 'chat'}<div class="app-tabs">{#each Object.entries(rooms) as [id, data]}<button class:chosen={key === id} on:click={() => switchRoom(id)}>{data.name}</button>{/each}</div><p class="scope"><b>{rooms[key].name}</b> · {rooms[key].scope}</p><p>{incoming ? '有一封来信等你回一句。' : '茶室在线，浏览不会自动标记已读。'}</p><button class="app-action primary" on:click={enter}><Message size={17}/>进入完整聊天</button>
         {:else if activeApp === 'radio'}<RadioDesk roomKey={key} compact onToast={(text) => showNotice({ id: 'radio-toast', kind: 'song', title: text, body: '状态已写入本地样例', sender: account, room: rooms[key].name, color: '#78d8ba' })}/>
         {:else if activeApp === 'people'}<label class="app-search"><Users size={16}/><input bind:value={query} placeholder="搜索昵称或站点" /></label>{#each filteredPeople as [id, person]}<button class="person-row" on:click={() => { customMessage = `@${person.name} `; reply?.focus(); }}><img src={person.avatar} alt="" on:error={(e) => e.currentTarget.src = '/cat.svg'}><span><b>{person.name}</b><small>{person.site} · {rooms[key].members.includes(id) ? '在线' : '友站'}</small></span><Right size={15}/></button>{/each}
-        {:else if activeApp === 'inbox'}<h4>仅与我有关 · {unread || 0}</h4>{#if notification}<div class="inbox-focus"><b>{notification.title}</b><span>{notification.body}</span><button class="app-action" on:click={() => replyQuick('收到～')}>快捷回复“收到～”</button></div>{/if}{#each demoNotices as item}<button class="notice-row" on:click={() => showNotice(item)}><span class="notice-dot" style={`background:${item.color}`}></span><span><b>{item.label}</b><small>{item.body}</small></span><Right size={15}/></button>{/each}
+        {:else if activeApp === 'inbox'}<h4>仅与我有关 · {inboxStats.unread || 0}</h4>{#if notification}<div class="inbox-focus"><b>{notification.title}</b><span>{notification.body}</span>{#if notification.kind === 'reply' || notification.kind === 'mention' || notification.kind === 'long-reply'}<button class="app-action" on:click={() => { markNotificationSeen(notification.id, key, account); locate(notification.eventId); }}>回到原文</button>{/if}</div>{/if}{#each inboxNotes as item}<button class="notice-row" class:unread-note={!item.seen} on:click={() => openNotification(item)}><span class="notice-dot" style={`background:${item.priority >= 4 ? '#ffd15d' : '#ff90b4'}`}></span><span><b>{item.title}</b><small>{item.body}</small></span><Right size={15}/></button>{:else}<p class="quiet">还没有私人来信。公开消息仍留在茶室时间线里。</p>{/each}<details class="demo-drawer"><summary>演出与回归样例</summary>{#each demoNotices as item}<button class="notice-row" on:click={() => showNotice(item)}><span class="notice-dot" style={`background:${item.color}`}></span><span><b>{item.label}</b><small>{item.body}</small></span><Right size={15}/></button>{/each}</details>
         {:else if activeApp === 'album'}{#each photos as item}<button class="album-row" on:click={() => locate(item.id)}><img src={item.photo.src} alt={item.photo.alt}/><span><b>{item.photo.alt}</b><small>{day(item.time)} · 回到原文</small></span></button>{:else}<p class="quiet">这个房间还没有照片。</p>{/each}
         {:else if activeApp === 'saved'}<p class="scope">收藏只属于当前账号，合盖和切房都不会丢。</p>{#each stars as id}<button class="notice-row" on:click={() => locate(id)}><Star size={16} fill="currentColor"/><span><b>{lookup(room, id)?.name || '已保存的消息'}</b><small>{lookup(room, id)?.body || id}</small></span><Right size={15}/></button>{:else}<p class="quiet">还没有收藏，点聊天里的星星试试。</p>{/each}
         {:else if activeApp === 'board'}<div class="board-card"><Megaphone size={22}/><b>{room.notice}</b><p>公开范围会在发送前明确写出。</p></div>
         {:else if activeApp === 'fortune'}<div class="sky-card"><div class="sky-stars">✦　·　✧　　⋆<br/>　⋆　☾　·　✦</div><b>{todayFortune()}</b><p>吊坠进入我的夜空，九宫格进入当前房间的星空。</p><button class="app-action primary" on:click={goSky}><Moon size={16}/>打开夜空</button></div>
         {:else if activeApp === 'settings'}<h4><Palette size={17}/>整套皮肤</h4><div class="theme-list">{#each themes as item}<button class:chosen={themeId === item.id} on:click={() => setTheme(item.id)}><span style={`background:${item.shell}`}></span><b>{item.name}</b><small>{item.code}</small></button>{/each}</div><h4><Bell size={17}/>来信与声音</h4><label class="setting-row">铃声<select bind:value={ringtone} on:change={persist}><option value="soft">暖橘短音</option><option value="moon">月光单音</option><option value="silent">静音</option></select></label><label class="setting-row">夜间勿扰<input type="checkbox" bind:checked={quiet} on:change={toggleQuiet}/></label><label class="setting-row">减少动态<input type="checkbox" bind:checked={reduced} on:change={persist}/></label><div class="settings-actions"><button class="app-action" on:click={() => backside = true}><Camera size={16}/>翻到背面</button><button class="app-action" on:click={doHide}>隐藏手机</button></div><h4><Palette size={17}/>单独换壁纸</h4><div class="wallpaper-list">{#each Object.entries(wallpapers) as [id, value]}<button class:chosen={currentWallpaper === id} style={`--wall:${value}`} on:click={() => changeWallpaper(id)}>{id === 'sunset' ? '橘色日落' : id === 'night' ? '月夜屋顶' : '海盐电车'}</button>{/each}</div>
+        {:else if activeApp === 'sync'}<div class="sync-card"><Cloud size={23}/><h4>个人库 · 设备同步</h4><p>收藏、命名讨论、阅读位置和私人来信只归当前账号。公开时间线不会因为同步改变。</p><div class="sync-status"><span>上次同步</span><b>{syncInfo.syncedAt ? new Date(syncInfo.syncedAt).toLocaleString('zh-CN') : '尚未同步'}</b></div><button class="app-action primary" on:click={syncCloud}><Check size={16}/>写入茶会云端</button><button class="app-action" on:click={pullCloud}><Cloud size={16}/>从另一台设备取回</button><button class="app-action" on:click={migrationDemo}>演练旧收藏迁移（128 条）</button>{#if $session.users[account]?.[key]?.migration}<p class="migration-report">迁移对账 · 成功 {$session.users[account][key].migration.imported} · 重复 {$session.users[account][key].migration.duplicate} · 待确认 {$session.users[account][key].migration.unresolved}</p>{/if}</div>
         {/if}</div></div>{/if}</div><span class="engrave">{currentTheme.code} <Star size={12} fill="currentColor"/> 04</span></div><span class="hinge"><i></i><b></b><i></i></span><div class="shell keypad full-keypad"><div class="soft-keys"><button on:click={back} aria-label="返回"><Left size={17}/></button><button class="call" on:click={enter} aria-label="进入茶室"><Message size={17}/></button></div><div class="nav-pad"><button on:click={() => move(-3)} aria-label="上"><Up size={17}/></button><button on:click={() => move(-1)} aria-label="左"><Left size={17}/></button><button class="ok" on:click={ok}>OK</button><button on:click={() => move(1)} aria-label="右"><Right size={17}/></button><button on:click={() => move(3)} aria-label="下"><Down size={17}/></button></div><div class="soft-keys"><button on:click={home} aria-label="主页"><Home size={17}/></button><button class="tune" on:click={() => launch('radio')} aria-label="音乐"><Music size={17}/></button></div></div></div>
   {/if}
   {#if currentPose !== 'stowed' && currentPose !== 'closed'}<div class="pose-controls" aria-label="翻盖机状态"><button class:chosen={currentPose === 'half'} on:click={() => setPose('half')}>半开</button><button class:chosen={currentPose === 'full'} on:click={() => setPose('full')}>全开</button><button on:click={() => backside = true}>背面</button><button on:click={() => setPose('closed')}>合盖</button><button on:click={() => setPose('stowed')}>收纳</button></div>{:else if currentPose === 'closed'}<div class="pose-controls compact" aria-label="翻盖机状态"><button on:click={() => setPose('half')}>半开</button><button on:click={() => setPose('stowed')}>收纳</button><button on:click={() => showNotice(demoNotices[0])}><Bell size={14}/>来信演出</button><button on:click={doHide}>隐藏</button></div>{/if}

@@ -1,8 +1,12 @@
 import { writable } from 'svelte/store';
 import { fixtures, message, people, rooms, today, tones } from './samples.js';
 import { contextWindow, cursorAt, dateWindow, echoPage, historyPage, searchHistory, replyIndex, redact } from './history.js';
+import { mergePersonal, normalizeUser, notificationFor, mergeNotifications, importPersonal, notificationSummary } from './library.js';
 
-const storageKey='firefly.demo.serial.06.v1';
+const storageKey='firefly.demo.serial.07.v2';
+const legacyStorageKey='firefly.demo.serial.06.v1';
+const cloudStorageKey='firefly.demo.serial.07.cloud.v1';
+const leaseKey='firefly.demo.inbox.lease.v1';
 const date = new Intl.DateTimeFormat('zh-CN',{ timeZone:'Asia/Shanghai',
   hourCycle:'h23', hour:'2-digit', minute:'2-digit' });
 export const clock = ms => date.format(ms);
@@ -22,10 +26,16 @@ export const isLoaded=(room,id)=>new Set(room.loadedIds || room.events.map(event
 export const session=writable();
 let state, seed;
 function personal(room) {
-  return {draft:blank(),stars:[],names:{},discussions:{},read:room.events.at(-1).id,bookmark:null,reading:null};
+  return normalizeUser({draft:blank(),stars:[],names:{},discussions:{},read:room.events.at(-1).id,bookmark:null,reading:null},room);
 }
 function profile(account) {
   return state.users[account] ??= Object.fromEntries(Object.entries(state.data).map(([k,r])=>[k,personal(r)]));
+}
+function browserLegacySaved() {
+  try {
+    const value=JSON.parse(localStorage.getItem('kirino.tea.preferences.v2') || 'null');
+    return Array.isArray(value?.saved) ? value.saved : [];
+  } catch { return []; }
 }
 export function current() {
   const {key,account,data}=state;
@@ -41,18 +51,30 @@ export function save() {
 export function setup(sample,reset=false) {
   seed=sample;
   let stored;
-  if(!reset) try { stored=JSON.parse(sessionStorage.getItem(storageKey)); } catch {}
+  if(!reset) try {
+    stored=JSON.parse(sessionStorage.getItem(storageKey) || sessionStorage.getItem(legacyStorageKey));
+  } catch {}
   state=stored ?? {key:'lobby',account:'me',data:{lobby:fixtures('lobby',seed),local:fixtures('local',seed)},users:{},mode:'comic',dark:false,sound:false,serial:0};
   for (const room of Object.values(state.data)) {
     room.loadedIds ??= room.events.slice(-120).map(event => event.id);
     room.historyCursor ??= room.loadedIds[0] || null;
   }
-  for (const profiles of Object.values(state.users || {})) for (const user of Object.values(profiles || {})) {
-    user.names ??= {};
-    user.discussions ??= {};
-    user.stars ??= [];
+  for (const [account, profiles] of Object.entries(state.users || {})) for (const [roomKey, user] of Object.entries(profiles || {})) {
+    state.users[account][roomKey]=normalizeUser(user,state.data[roomKey]);
   }
   profile(state.account);
+  profile('me');
+  profile('moon');
+  // 一次性把旧版仅有消息 ID 的收藏导入新个人库，保留原始审计结果。
+  for (const [account, profiles] of Object.entries(state.users)) for (const [roomKey, user] of Object.entries(profiles)) {
+    if (user.migration?.version) continue;
+    const legacy = user.stars || [];
+    if (legacy.length) state.users[account][roomKey]=importPersonal(user,legacy,state.data[roomKey].events,roomKey);
+  }
+  const browserSaved=browserLegacySaved();
+  if (browserSaved.length && !state.users.me.lobby.migration?.version) {
+    state.users.me.lobby=importPersonal(state.users.me.lobby,browserSaved,state.data.lobby.events,'lobby');
+  }
   save();
 }
 export function switchTo(key,account=state.account) {
@@ -79,15 +101,97 @@ export function chime() {
   osc.start();osc.stop(ctx.currentTime+.3);osc.onended=()=>ctx.close();
 }
 export function append(batch) {
-  const {room,user}=current();
+  const {room}=current();
   const start=batch.find(visible);
-  if(start && start.sender!==state.account) {
-    if(state.sound) chime();
-    if(!user.bookmark || room.events.at(-1).id===user.read) user.bookmark=start.id;
+  const fresh=batch.filter(m=>m?.id && !room.events.some(row=>row.id===m.id));
+  room.events=[...room.events,...fresh];
+  room.loadedIds=[...(room.loadedIds || []), ...fresh.map(m=>m.id).filter(id=>!room.loadedIds?.includes(id))];
+  const roomKey=state.key;
+  for (const account of Object.keys(state.users)) {
+    const user=profile(account)[roomKey];
+    const notices=fresh.map(event=>notificationFor(event,account,roomKey,room.events)).filter(Boolean);
+    if (!notices.length) continue;
+    const before=user.notifications.length;
+    user.notifications=mergeNotifications(user.notifications,notices);
+    if (account===state.account && user.notifications.length>before && state.sound && start?.sender!==account) chime();
+    if (account===state.account && start?.sender!==account && (!user.bookmark || room.events.at(-1).id===user.read)) user.bookmark=start.id;
   }
-  room.events=[...room.events,...batch.filter(m=>m?.id && !room.events.some(row=>row.id===m.id))];
-  room.loadedIds=[...(room.loadedIds || []), ...batch.filter(m=>m?.id).map(m=>m.id).filter(id=>!room.loadedIds?.includes(id))];
   save();
+}
+
+export function notificationSummaryFor(account=state.account, roomKey=state.key) {
+  return notificationSummary(profile(account)[roomKey]);
+}
+
+export function notifications(roomKey=state.key, account=state.account) {
+  return [...(profile(account)[roomKey]?.notifications || [])];
+}
+
+export function markNotificationSeen(id, roomKey=state.key, account=state.account) {
+  const user=profile(account)[roomKey];
+  const item=user.notifications.find(note=>note.id===id);
+  if (!item) return false;
+  item.seen=true; user.notificationSeenAt=Date.now(); save(); return true;
+}
+
+export function clearNotifications(ids=[], roomKey=state.key, account=state.account) {
+  const user=profile(account)[roomKey];
+  const wanted=new Set(ids);
+  for (const item of user.notifications) if (wanted.has(item.id)) item.seen=true;
+  user.notificationSeenAt=Date.now(); save();
+}
+
+export function legacySaved(roomKey=state.key, account=state.account) {
+  const user=profile(account)[roomKey];
+  return [...(user.stars || [])];
+}
+
+export function importLegacy(roomKey=state.key, account=state.account, legacy=legacySaved(roomKey,account)) {
+  const room=state.data[roomKey];
+  const user=profile(account)[roomKey];
+  const next=importPersonal(user,legacy,room.events,roomKey);
+  state.users[account][roomKey]=next; save(); return next.migration;
+}
+
+export function runMigrationDemo(roomKey=state.key, account=state.account) {
+  const ids=state.data[roomKey].events.filter(visible).slice(0,128).map(event=>event.id);
+  const legacy=[...ids,ids[0],ids[1],'old-missing-001','old-missing-002',null];
+  return importLegacy(roomKey,account,legacy);
+}
+
+export function personalSnapshot(account=state.account) {
+  return { account, rooms: structuredClone(profile(account)), exportedAt: Date.now(), version: 2 };
+}
+
+export function syncToCloud(account=state.account) {
+  const snapshot=personalSnapshot(account);
+  let cloud={version:1,accounts:{}};
+  try { cloud=JSON.parse(localStorage.getItem(cloudStorageKey) || JSON.stringify(cloud)); } catch {}
+  const previous=cloud.accounts?.[account] || {};
+  const merged={...snapshot, rooms:{}};
+  for (const roomKey of Object.keys(state.data)) merged.rooms[roomKey]=mergePersonal(profile(account)[roomKey],previous.rooms?.[roomKey],state.data[roomKey].events.map(event=>event.id));
+  cloud.accounts={...(cloud.accounts||{}),[account]:merged}; cloud.updatedAt=Date.now();
+  try { localStorage.setItem(cloudStorageKey,JSON.stringify(cloud)); } catch {}
+  for (const [roomKey,user] of Object.entries(merged.rooms)) state.users[account][roomKey]=normalizeUser({...user,sync:{device:'茶会云端',syncedAt:Date.now(),revision:(user.sync?.revision||0)+1}},state.data[roomKey]);
+  save(); return {account,rooms:Object.keys(merged.rooms).length,syncedAt:Date.now()};
+}
+
+export function syncFromCloud(account=state.account) {
+  let cloud;
+  try { cloud=JSON.parse(localStorage.getItem(cloudStorageKey) || 'null'); } catch {}
+  const remote=cloud?.accounts?.[account];
+  if (!remote) return {found:false};
+  for (const roomKey of Object.keys(state.data)) if (remote.rooms?.[roomKey]) state.users[account][roomKey]=mergePersonal(profile(account)[roomKey],remote.rooms[roomKey],state.data[roomKey].events.map(event=>event.id));
+  save(); return {found:true,account,exportedAt:remote.exportedAt||0};
+}
+
+export function inboxLease(tabId, ttl=12000) {
+  const now=Date.now();
+  try {
+    const current=JSON.parse(localStorage.getItem(leaseKey)||'null');
+    if (current && current.tabId!==tabId && current.until>now) return false;
+    localStorage.setItem(leaseKey,JSON.stringify({tabId,until:now+ttl})); return true;
+  } catch { return true; }
 }
 
 function mergeLoaded(room, events) {
