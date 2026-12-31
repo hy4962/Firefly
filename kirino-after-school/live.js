@@ -1,6 +1,7 @@
 import { mount, flushSync, unmount } from 'svelte';
 import { writable } from 'svelte/store';
 import Live from './Live.svelte';
+import { paperDeck } from './papers.js';
 import { constellations } from './serial-preview/constellations.js';
 import base from './serial-preview/style.css?raw';
 import comic from './serial-preview/comic.css?raw';
@@ -48,6 +49,7 @@ function surface(host, css) {
 }
 
 export function createComic(live) {
+  const assignPapers=paperDeck();
   const box=live.historyBox, modal=document.getElementById('liveNight');
   const sky=surface(document.createElement('div'),night.replace('/roofs.svg',roofs));
   modal.append(sky.getRootNode().host);
@@ -107,10 +109,11 @@ export function createComic(live) {
     },
     render({events,activity,reads,room,account,saved,follow}) {
       const point=!follow && anchor();
+      const papers=assignPapers(room,events);
       const rows=events.map(m=>{
         const seen=reads.filter(r=>r.event===m.id && r.user!==account && r.user!==m.sender && live.member(r.user))
           .map(r=>({...live.member(r.user),ts:r.ts}));
-        return {...m,original:m,body:m.body||'',seen,name:live.nick(m),
+        return {...m,original:m,paper:papers.get(m.id),body:m.body||'',seen,name:live.nick(m),
           portrait:m.avatar?live.media(m.avatar):cat,photo:m.media&&!m.sticker};
       });
       for(const a of activity.toReversed()) {

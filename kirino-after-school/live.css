@@ -2,7 +2,7 @@
 .serial-live {
   --sheet:#fffefa; --ground:#fff5db; --text:#292534; --muted:#655566;
   --tint:#fff0bc; --violet:#8b3852; --rule:#292534; --send:#ffb337;
-  --frame:#292534; --dots:#edcf98; --glow:#ffeb93;
+  --frame:#292534; --dots:#edcf98; --lavender-panel:#e7dbfa; --glow:#ffeb93;
   --mint-panel:#cdf0e8; --pink-panel:#ffd7df; --lemon-panel:#ffebab; --sky-panel:#d4e9ff;
   --pad:clamp(16px,1.55vw,30px);
   background:radial-gradient(var(--dots) 1px,transparent 1.3px) 0 0/12px 12px,var(--ground);
@@ -10,9 +10,9 @@
 .tea-dark .serial-live {
   --sheet:#2d2b43; --ground:#1e1d31; --text:#fff6e2; --muted:#ddd3db;
   --tint:#50405a; --violet:#ffbbca; --rule:#9682ae; --frame:#100f20;
-  --dots:#413752; --mint-panel:#315159; --pink-panel:#583850; --lemon-panel:#5b4639; --sky-panel:#394269;
+  --dots:#413752; --lavender-panel:#463966; --paper-opacity:.75; --mint-panel:#315159; --pink-panel:#583850; --lemon-panel:#5b4639; --sky-panel:#394269;
 }
-.tea-strip .serial-live { --page-layout:flex; --panel-line:0px; --screen-tone:transparent; --strip-padding:6px 0; --sticker-rays:none; --strip-shadow:none; --portrait:44px; --picture-paper:none; --sticker-alignment:flex-start }
+.tea-strip .serial-live { --page-layout:flex; --panel-line:0px; --screen-tone:transparent; --strip-padding:6px 0; --sticker-rays:none; --strip-shadow:none; --portrait:44px; --picture-paper:none; --sticker-alignment:flex-start; --corner-gap:0px }
 .serial-live main { max-width:1780px; grid-template-columns:clamp(328px,32%,540px) minmax(0,1fr); grid-template-rows:minmax(0,1fr) }
 .serial-live .poster .brand { display:block; top:13%; font-size:min(12.6cqw,6.6dvh); z-index:1 }
 .serial-live .brand h1 { letter-spacing:.005em }

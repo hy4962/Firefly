@@ -34,7 +34,7 @@
 </script>
 {#if row.bookmark}<div class="bookmark"><span class="pins"></span>从这里继续阅读</div>{/if}
 <div role="group" id={m.id} data-event={m.id} tabindex="-1" class:target={highlight===m.id} class:scene
-  style:--span={row.span} class:stickerPanel={live && m.sticker} class:savedPanel={live && saved}
+  data-paper={m.paper} style:--span={row.span} class:stickerPanel={live && m.sticker} class:savedPanel={live && saved}
   class:opening={m.id==='A1'&&!m.kind} class:joined={row.joined} class:system={m.kind} class="event"
   on:pointerdown={hold} on:pointerup={cancel} on:pointermove={cancel} on:pointercancel={cancel}>
   {#if m.kind}

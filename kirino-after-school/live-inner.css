@@ -1,3 +1,4 @@
+@import "./papers.css";
 :host { display:block; background:transparent }
 .reader {
   --muted:var(--log-muted); --accent:var(--violet); --soft:var(--tint); --ink:var(--text);
@@ -11,32 +12,14 @@
 .chapter,.begin,.system { text-align:center; border:0; background:none; font-size:13px; color:var(--muted) }
 .chapter { background:var(--frame); color:#fff5d9; justify-self:center; padding:3px 18px; rotate:-1deg; border-radius:2px }
 .event:not(.system) {
-  --paint:var(--lemon-panel);
-  --texture:repeating-linear-gradient(-45deg,#efa54629 0 4px,transparent 4px 11px);
-  --doodle:url('./assets/clips.svg') top right/105px auto no-repeat;
   position:relative; display:flex; align-items:center;
   border:var(--panel-line,2.5px) solid var(--frame); padding:var(--strip-padding,16px 14px 19px);
   background:var(--screen-tone,linear-gradient(112deg,transparent 6%,color-mix(in srgb,var(--sheet) 84%,transparent) 67%,transparent 115%),var(--texture),var(--paint));
   border-radius:3px; isolation:isolate; min-width:0;
 }
-.event:nth-of-type(4n+1) {
-  --paint:var(--mint-panel);
-  --texture:linear-gradient(#368d8430 1px,transparent 1px) 0 0/14px 14px,linear-gradient(90deg,#368d8430 1px,transparent 1px) 0 0/14px 14px;
-  --doodle:url('./assets/plane.svg') top right/132px auto no-repeat;
-}
-.event:nth-of-type(4n+2),.event:has(.mine) {
-  --paint:var(--pink-panel);
-  --texture:radial-gradient(#c7468240 1px,transparent 1.3px) 0 0/6px 6px;
-  --doodle:url('./assets/peeking.svg') left 3px bottom/73px auto no-repeat;
-}
-.event:nth-of-type(4n+3) {
-  --paint:var(--sky-panel);
-  --texture:linear-gradient(163deg,transparent 40%,#ffffff6e 40% 42%,transparent 42% 45%,#ffffff4d 45% 46%,transparent 46%);
-  --doodle:url('./assets/clouds.svg') right bottom/160px auto no-repeat;
-}
 .event:not(.system):before {
   content:""; position:absolute; inset:0; z-index:-1; pointer-events:none;
-  display:var(--picture-paper,block); background:var(--doodle);
+  display:var(--picture-paper,block); background:var(--doodle); opacity:var(--paper-opacity,1);
 }
 .event.savedPanel:not(.system):before { background:url('./assets/stardust.svg') 0 0/125px auto repeat,var(--doodle) }
 .event.savedPanel:after {
@@ -56,6 +39,15 @@
 .meta b { min-width:0; font-weight:800 }
 .meta time { font:600 12px Consolas,monospace; color:var(--muted); flex:none }
 .meta small { font-size:12px; flex:none }
+.event[data-paper]:not(.stickerPanel,[data-paper="cat"],[data-paper="clouds"]) .meta {
+  padding-inline-end:var(--corner-gap,clamp(48px,21%,78px));
+}
+.event[data-paper]:not(.stickerPanel,[data-paper="cat"],[data-paper="clouds"]):has(.mine) {
+  --corner:left top;
+}
+.event[data-paper]:not(.stickerPanel,[data-paper="cat"],[data-paper="clouds"]) .mine .meta {
+  padding-inline:var(--corner-gap,clamp(48px,21%,78px)) 0;
+}
 .say { gap:6px; align-items:center; flex-wrap:wrap }
 .content { gap:5px; max-width:100% }
 .rich,.rich>* { min-width:0; max-width:100% }
@@ -88,8 +80,8 @@
 .conversation:hover { text-decoration:underline }
 .receipts .avatar { height:20px; width:20px; object-fit:cover; margin-left:-5px; border:1px solid white; border-radius:50% }
 .stickerPanel:not(.system) {
-  --doodle:url('./assets/stardust.svg') left top/120px auto no-repeat,url('./assets/stardust.svg') right bottom/105px auto no-repeat;
-  background:var(--sticker-rays,radial-gradient(ellipse at 58% 55%,var(--paint) 21%,transparent 90%),repeating-conic-gradient(from 5deg at 58% 55%,#41243818 0 1deg,transparent 1deg 7deg,#fff9 7deg 10deg,transparent 10deg 16deg),var(--paint));
+  --doodle:var(--sketch) left top/min(84px,var(--size)) auto no-repeat,url('./assets/stardust.svg') right bottom/95px auto no-repeat;
+  background:var(--sticker-rays,radial-gradient(ellipse at 58% 55%,var(--paint) 21%,transparent 90%),repeating-conic-gradient(from var(--angle,5deg) at 58% 55%,#41243818 0 1deg,transparent 1deg 7deg,#fff9 7deg 10deg,transparent 10deg 16deg),var(--texture),var(--paint));
 }
 .stickerPanel .say { flex-wrap:nowrap }
 .stickerPanel .actions { flex-direction:column; gap:1px }
@@ -122,8 +114,6 @@
   .content:has(.photo) { max-width:100% }
   .rich .decal { width:90px }
   .say { gap:2px }
-  .event:nth-of-type(4n+1):not(.system,.stickerPanel) { --doodle:url('./assets/plane.svg') top right/88px auto no-repeat }
-  .event:not(.system,.stickerPanel):nth-of-type(4n) { --doodle:url('./assets/clips.svg') top right/72px auto no-repeat }
   .event .say:has(.reference) .actions { position:absolute; bottom:6px; right:5px }
   .event .say:has(.reference) .actions .keep { display:none }
   .entry:has(.reference) .content { max-width:calc(100% - 32px) }

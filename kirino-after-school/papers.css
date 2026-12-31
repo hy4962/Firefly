@@ -1,0 +1,125 @@
+/* 底纹延伸到整格，图案只贴在边角。分镜可以压窄到半栏。 */
+.event[data-paper] {
+  --size:clamp(64px,23%,90px);
+  --corner:right top;
+  --doodle:var(--sketch) var(--corner)/var(--size) auto no-repeat;
+  --paint:var(--lemon-panel);
+}
+.event[data-paper="clips"] {
+  --sketch:url('./assets/clips.svg'); --size:clamp(68px,25%,105px);
+  --texture:repeating-linear-gradient(-45deg,#efa54629 0 4px,transparent 4px 11px);
+}
+.event[data-paper="camera"] {
+  --sketch:url('./assets/papers/camera.svg');
+  --paint:color-mix(in srgb,var(--lemon-panel) 65%,var(--pink-panel));
+  --texture:linear-gradient(90deg,#e998831e 50%,transparent 50%) 0 0/18px 18px,
+    linear-gradient(#e998831e 50%,transparent 50%) 0 0/18px 18px;
+}
+.event[data-paper="ticket"] {
+  --sketch:url('./assets/papers/ticket.svg');
+  --texture:radial-gradient(circle,#c1745038 1.3px,transparent 1.6px) 0 0/13px 10px,
+    linear-gradient(90deg,#ce773628 0 4px,transparent 4px 7px,#ce773628 7px 9px,transparent 9px);
+}
+.event[data-paper="dango"] {
+  --sketch:url('./assets/papers/dango.svg');
+  --paint:color-mix(in srgb,var(--lemon-panel) 54%,var(--mint-panel));
+  --texture:radial-gradient(ellipse at 50% 100%,transparent 43%,#839d4629 45% 53%,transparent 56%) 0 0/22px 11px,
+    radial-gradient(ellipse at 50% 100%,transparent 43%,#839d4629 45% 53%,transparent 56%) 11px 5px/22px 11px;
+}
+.event:is([data-paper="plane"],[data-paper="glasses"],[data-paper="pad"],[data-paper="fan"]) {
+  --paint:var(--mint-panel); --angle:11deg;
+}
+.event[data-paper="plane"] {
+  --sketch:url('./assets/plane.svg'); --size:clamp(86px,30%,132px);
+  --texture:linear-gradient(#368d8430 1px,transparent 1px) 0 0/14px 14px,
+    linear-gradient(90deg,#368d8430 1px,transparent 1px) 0 0/14px 14px;
+}
+.event[data-paper="glasses"] {
+  --sketch:url('./assets/papers/glasses.svg');
+  --paint:color-mix(in srgb,var(--mint-panel) 78%,var(--lemon-panel));
+  --texture:repeating-linear-gradient(90deg,transparent 0 11px,#15715016 11px 15px,transparent 15px 18px,#15715025 18px 19px),
+    repeating-linear-gradient(transparent 0 11px,#15715016 11px 15px,transparent 15px 18px,#15715025 18px 19px);
+}
+.event[data-paper="pad"] {
+  --sketch:url('./assets/papers/pad.svg');
+  --texture:conic-gradient(#2188951a 25%,transparent 0 50%,#2188951a 0 75%,transparent 0) 0 0/20px 20px;
+}
+.event[data-paper="fan"] {
+  --sketch:url('./assets/papers/fan.svg');
+  --paint:color-mix(in srgb,var(--sky-panel) 46%,var(--mint-panel));
+  --texture:radial-gradient(circle,transparent 0 7px,#229d9e25 7px 8px,transparent 9px) 0 0/30px 30px,
+    radial-gradient(circle,#fff6 2px,transparent 3px) 15px 15px/30px 30px;
+}
+.event:is([data-paper="cat"],[data-paper="phone"],[data-paper="mail"],[data-paper="track"]) {
+  --paint:var(--pink-panel); --angle:2deg;
+}
+.event[data-paper="cat"] {
+  --sketch:url('./assets/peeking.svg'); --corner:left 3px bottom; --size:clamp(58px,19%,73px);
+  --texture:radial-gradient(#c7468240 1px,transparent 1.3px) 0 0/6px 6px;
+}
+.event[data-paper="phone"] {
+  --sketch:url('./assets/papers/phone.svg');
+  --paint:color-mix(in srgb,var(--pink-panel) 62%,var(--lavender-panel));
+  --texture:radial-gradient(#fff9 2.5px,transparent 3px) 0 0/21px 21px,
+    radial-gradient(#ce5b952b 2.5px,transparent 3px) 10px 10px/21px 21px;
+}
+.event[data-paper="mail"] {
+  --sketch:url('./assets/papers/mail.svg'); --size:clamp(79px,26%,105px);
+  --texture:repeating-linear-gradient(135deg,#eb6e7d66 0 8px,#fff9 8px 16px,#6088ba66 16px 24px,#fff9 24px 32px) left/6px 100% no-repeat,
+    repeating-linear-gradient(transparent 0 17px,#ab5b6e20 17px 18px);
+}
+.event[data-paper="track"] {
+  --sketch:url('./assets/papers/track.svg');
+  --paint:color-mix(in srgb,var(--pink-panel) 70%,var(--lemon-panel));
+  --texture:repeating-linear-gradient(-16deg,transparent 0 19px,#fff9 19px 21px,transparent 21px 24px,#db594727 24px 25px);
+}
+.event:is([data-paper="clouds"],[data-paper="monorail"],[data-paper="wings"],[data-paper="box"]) {
+  --paint:var(--sky-panel); --angle:8deg;
+}
+.event[data-paper="clouds"] {
+  --sketch:url('./assets/clouds.svg'); --corner:right bottom; --size:clamp(115px,35%,160px);
+  --texture:linear-gradient(163deg,transparent 40%,#ffffff6e 40% 42%,transparent 42% 45%,#ffffff4d 45% 46%,transparent 46%);
+}
+.event[data-paper="monorail"] {
+  --sketch:url('./assets/papers/monorail.svg'); --size:clamp(80px,26%,108px);
+  --texture:linear-gradient(0deg,#759cd128 24%,transparent 24%) 0 100%/100% 33px no-repeat,
+    repeating-linear-gradient(90deg,#fff5 0 3px,transparent 3px 17px);
+}
+.event[data-paper="wings"] {
+  --sketch:url('./assets/papers/wings.svg');
+  --paint:color-mix(in srgb,var(--sky-panel) 55%,var(--lavender-panel));
+  --texture:radial-gradient(ellipse at 0 100%,#ffffff80 0 20%,transparent 20.5% 25%,#fff5 25.5% 27%,transparent 27.5%),
+    radial-gradient(#7f8ec139 1px,transparent 1.3px) 0 0/9px 9px;
+}
+.event[data-paper="box"] {
+  --sketch:url('./assets/papers/box.svg');
+  --texture:repeating-linear-gradient(45deg,#5488c821 0 2px,transparent 2px 12px),
+    repeating-linear-gradient(-45deg,#5488c821 0 2px,transparent 2px 12px);
+}
+.event:is([data-paper="wand"],[data-paper="ribbon"],[data-paper="notebook"],[data-paper="halo"]) {
+  --paint:var(--lavender-panel); --angle:14deg;
+}
+.event[data-paper="wand"] {
+  --sketch:url('./assets/papers/wand.svg');
+  --texture:repeating-linear-gradient(150deg,transparent 0 19px,#fff6 19px 23px,#d774ae21 23px 28px,#f9cc6066 28px 30px,transparent 30px 44px);
+}
+.event[data-paper="ribbon"] {
+  --sketch:url('./assets/papers/ribbon.svg');
+  --texture:conic-gradient(from 30deg,#81559e22 0 120deg,transparent 120deg 180deg,#81559e22 180deg 300deg,transparent 300deg) 0 0/16px 28px;
+}
+.event[data-paper="notebook"] {
+  --sketch:url('./assets/papers/notebook.svg');
+  --texture:linear-gradient(90deg,transparent 12px,#a4668e5c 12px 13px,transparent 13px 16px,#a4668e5c 16px 17px,transparent 17px),
+    repeating-linear-gradient(transparent 0 13px,#8966b72e 13px 14px);
+}
+.event[data-paper="halo"] {
+  --sketch:url('./assets/papers/halo.svg');
+  --paint:color-mix(in srgb,var(--lavender-panel) 68%,var(--sheet));
+  --texture:radial-gradient(circle at 50% 0,#fff9 0 5px,transparent 6px) top/16px 12px repeat-x,
+    radial-gradient(#b08ed948 1.5px,transparent 2px) 0 0/13px 13px;
+}
+@container (max-width:420px) {
+  .event[data-paper]:not(.stickerPanel) { --size:65px }
+  .event:is([data-paper="plane"],[data-paper="mail"],[data-paper="monorail"]):not(.stickerPanel) { --size:78px }
+  .event[data-paper="clouds"]:not(.stickerPanel) { --size:115px }
+}
