@@ -6,6 +6,7 @@ import { tracks } from "./music.js";
 import { mixtape } from "../../tea-server/catalog.mjs";
 import "./radio.css";
 import "./phone.css";
+import "./standby.css";
 
 const guests = [
   ["桐乃", "放学后茶会", "kirino"],
@@ -52,6 +53,9 @@ export function createStudio({ toast, chat }) {
     },
   });
   const demos = new Map();
+  const mailbox = { owner: me.user, enabled: true, recipients: [guests[0].sender],
+    letters: [{ ...message(0, "替你留了靠窗的位置。到站之前，一起听完这首歌吧。", 2),
+      subject: "还赶得上末班车", read: false, track: 2 }] };
   return {
     update: phone.update,
     showChat: phone.showChat,
@@ -60,6 +64,16 @@ export function createStudio({ toast, chat }) {
     setSound: phone.setSound,
     async request(key, path, body) {
       const events = logs[key];
+      if (path.startsWith("/letters?")) {
+        if (body?.action === "accept") mailbox.enabled = body.enabled;
+        if (body?.action === "delete") mailbox.letters = mailbox.letters.filter(m => m.id !== body.id);
+        if (body?.action === "read") {
+          const letter = mailbox.letters.find(m => m.id === body.id);
+          if (letter) letter.read = true;
+        }
+        if (body?.action === "send" && !mailbox.recipients.includes(body.to)) throw Error("收件人不可用");
+        return structuredClone(mailbox);
+      }
       if (path.startsWith("/lyrics?")) return { lines: [] };
       if (path.startsWith("/radio?") || path.startsWith("/listen?") || path.startsWith("/book?")) {
         if (!demos.has(key)) demos.set(key, { current: { ...tracks[0], by: "桐乃" },
@@ -102,7 +116,7 @@ export function createStudio({ toast, chat }) {
             user: guests[i].sender, event: messages.at(-1).id, ts: messages.at(-1).time + 5000,
           })) : [],
           topic: key === "lobby" ? "今日话题：哪首歌一响，你就想起放学路上？" : "今晚一起选一首晚安曲吧。",
-          me, pins: events.filter(m => m.song).slice(0, 1), revision: String(events.length), canPin: false,
+          me, canMail: true, pins: events.filter(m => m.song).slice(0, 1), revision: String(events.length), canPin: false,
         };
       }
       if (path.startsWith("/send?")) {

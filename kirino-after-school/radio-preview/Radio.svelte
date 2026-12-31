@@ -15,6 +15,7 @@
   export let openRadio;
   export let showChat;
   export let widget;
+  export let station = {};
   const audio = player();
   const timing = roomClock();
   const clock = t => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`;
@@ -35,6 +36,7 @@
   $: find(query.trim());
   let feedback = "", feedbackTimer;
   $: level = listening ? volume : 0;
+  $: station = { title: current.title, listeners, listening, loading, ready: !!started };
   $: audio.volume(level);
   $: matches = tracks
     .filter(t => `${t.title} ${t.artist}`.toLowerCase().includes(query.trim().toLowerCase()))
@@ -218,7 +220,7 @@
       if (token === generation) loading = false;
     }
   }
-  function listen() {
+  export function listen() {
     if (!started) return announce("正在接入点歌台");
     listening = !listening;
     if (listening && !volume) volume = lastVolume;

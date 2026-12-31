@@ -1,0 +1,51 @@
+.keitai .dormant { visibility:hidden; opacity:0 }
+.keitai .fold { transition:transform .64s cubic-bezier(.32,.05,.15,1) }
+.keitai .keyboard,.keitai .pivot { transition:transform .64s cubic-bezier(.32,.05,.15,1),opacity .25s }
+.keitai.folded .fold { transform:translateY(-75%) rotateX(-180deg) }
+.keitai.folded .keyboard,.keitai.folded .pivot { transform:translateY(-220%); opacity:0; pointer-events:none }
+.keitai.folded .cover { box-shadow:inset 4px 4px #ffdfec,inset -6px -6px #e85d89,0 6px #ff9abb,0 9px var(--ink),4px 12px var(--ink) }
+.keitai .cover { width:100%; height:100%; gap:8%; background:linear-gradient(135deg,#ffbcd2 0 25%,#ffafc8 25% 29%,#ffbad0 29% 32%,#ff9dbe 32% 75%,#ff92b5 75%) }
+.keitai .lens { height:9%; aspect-ratio:1; border-radius:50%; background:radial-gradient(circle at 38% 35%,white 0 9%,#76588b 10% 27%,#33243e 28% 58%,#fff4e7 59%); border:2px solid; position:relative }
+.keitai .lens i { position:absolute; width:10px; height:10px; left:150%; top:33%; border-radius:50%; border:2px solid var(--ink); background:#95ffe4 }
+.keitai .cover-clock { flex-direction:column; max-width:83%; min-width:69%; gap:4px; padding:4% 5%; color:#ffedaf; font-size:clamp(24px,12cqw,44px); letter-spacing:.04em; background:#2e2640; border:3px solid #6a3959 }
+.keitai .cover-clock span { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:100%; font:700 clamp(12px,4.5cqw,17px)/1.6 sans-serif; color:#ffd3df }
+.keitai .cover-clock svg { display:inline; vertical-align:middle }
+.keitai .stamp { display:flex; align-items:center; gap:5px; font-size:14px; color:#79264a; font-weight:bold; text-shadow:0 1px #ffe5ea }
+.keitai.mailing :is(.receiver i:last-child,.lens i) { background:#ffed72; box-shadow:0 0 8px 3px #fff6a5; animation:tea-beacon 2.6s ease-in-out infinite }
+.keitai .pendant { transition:top .6s }
+.keitai .pendant svg { width:94%; height:auto; filter:drop-shadow(1px 1px #322642) }
+.keitai.folded .pendant { top:32% }
+.keitai.mailing:not(.booting) .pendant { animation:tea-swing 1.45s ease-out }
+.keitai.folded.mailing .cover-clock { animation:tea-knock .52s .48s ease }
+@keyframes tea-beacon { 50% { background:#83f6db; box-shadow:0 0 3px 1px #8afaff } }
+@keyframes tea-swing { 0%,100% { transform:rotate(0) } 20% { transform:rotate(-17deg) } 42% { transform:rotate(11deg) } 61% { transform:rotate(-7deg) } 80% { transform:rotate(4deg) } }
+@keyframes tea-knock { 20%,60% { transform:translateX(2px) } 40%,80% { transform:translateX(-2px) } }
+.serial-live #livePhone.has-mail::after,.new-letter::before { content:""; width:9px; height:9px; border:1.5px solid; background:#ff4c68; border-radius:50%; flex:none }
+.keitai .stationery { color:#38253c; background:repeating-linear-gradient(#fff9e8 0 24px,#ecdbcf 24px 25px); padding:12px; border:1px solid #decab9; border-radius:4px; box-shadow:2px 3px 0 #edd5c6; overflow-wrap:anywhere }
+.stationery small { color:#88374f; font-size:12px; font-weight:bold; display:flex; gap:5px; align-items:center }
+.stationery strong { display:block; margin-top:10px; font-size:15px }
+.stationery p { white-space:pre-wrap; line-height:25px; margin:10px 0; font-size:14px }
+.stationery img { max-width:100%; max-height:130px }
+.stationery div,.charm-options { display:flex; gap:6px; flex-wrap:wrap }
+.stationery button,.charm-options button { padding:6px; min-height:33px; font-size:13px; background:#fffefa; border:1.5px solid; border-radius:9px; font-weight:bold }
+.stationery button:last-child,.charm-options button[aria-pressed=true] { background:#ffce6a }
+.stationery .gift { margin:0 0 10px; background:#a4efdf }
+.mail-actions { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:6px }
+.mail-actions button { font-size:13px; font-weight:700; padding:6px 8px; border:1.5px solid; border-radius:10px; background:#ffda7e }
+.mail-actions button + button { background:#dcf4ff }
+.mail-actions + small { font-size:12px }
+.keitai .os-page:has(.stationery) { padding:9px }
+.keitai .photos button { background:#fff; padding:5px 5px 8px; border:1px solid #e6dcd6; border-radius:2px; box-shadow:1px 2px 4px #3e263c28; overflow-wrap:anywhere; font-size:12px }
+.keitai .photos button:nth-child(odd) { transform:rotate(-3deg) }
+.keitai .photos button:nth-child(even) { transform:rotate(3deg) }
+.keitai .photos button:hover { transform:rotate(0); background:#fff1c6 }
+.keitai .photos img { border-radius:0; background:#fff7eb }
+@media (min-width:570px) and (max-width:900px) and (max-height:560px) {
+  .keitai.folded .fold { transform:translateX(-75%) rotateY(180deg) }
+  .keitai .cover-clock { font-size:30px }
+  .keitai .cover-clock span { font-size:14px }
+}
+@media (prefers-reduced-motion: reduce) {
+  .keitai { animation:none!important }
+}
+main.tea-quiet .keitai { animation:none!important }

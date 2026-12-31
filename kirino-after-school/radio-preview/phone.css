@@ -228,6 +228,8 @@ main {
 .pivot b { background: linear-gradient(#ffe1eb 0 15%, #fff9f1 15% 39%, #fbd7e2 39% 72%, #da93ab 72%); }
 .keyboard {
   display: grid;
+  container-type: size;
+  grid-template-rows: minmax(0,1fr);
   align-items: center;
   grid-template-columns: 1fr min(37%, 16dvh) 1fr;
   gap: 5%;
@@ -249,7 +251,9 @@ main {
 .softkeys button:hover, .ok:hover { transform: translateY(-2px); }
 .keyboard button:active { transform: translateY(2px); }
 .pad {
-  width: 100%;
+  width: min(100%, 100cqh);
+  justify-self: center;
+  min-height: 0;
   aspect-ratio: 1;
   border-radius: 50%;
   position: relative;
@@ -271,7 +275,7 @@ main {
   background: #ff9cbf;
   font: 1000 16px Arial, sans-serif;
 }
-.microphone { position: absolute; bottom: 6%; left: 50%; width: 20px; height: 5px; border-radius: 6px; transform: translateX(-50%); }
+.microphone { position: absolute; bottom: 6px; left: 50%; width: 20px; height: 4px; border-radius: 6px; transform: translateX(-50%); }
 .pendant {
   position: absolute;
   width: 14%;

@@ -226,6 +226,8 @@ const api = "https://tea.0dm.cn";
 const preview =
   import.meta.env.DEV && ["localhost", "127.0.0.1"].includes(location.hostname);
 const audition = preview && new URLSearchParams(location.search).has("radio");
+const pocket = window.parent !== window && new URLSearchParams(location.search).has("pocket");
+let tucked = false;
 let studio;
 let account = audition ? null : walineUser();
 const rooms = { lobby: "互联茶室", local: "本站闲聊" };
@@ -245,6 +247,7 @@ let room = "lobby",
   activity = [],
   reads = [],
   canSignal = false,
+  canMail = false,
   topic = "",
   canPin = false;
 let ready = false,
@@ -275,6 +278,10 @@ const fingerprint = (s) =>
 const media = (uri) =>
   audition ? uri : api + "/media?uri=" + encodeURIComponent(uri);
 const errors = {
+  LETTERS_LOGIN: "请重新登录博客后打开信箱。",
+  LETTERS_CLOSED: "对方当前不接收站内信。",
+  LETTERS_FULL: "对方信箱已满，未寄出。",
+  OLD_LETTER: "这封信已不在信箱里了。",
   BAD_TRACK: "这首歌没有可用的公开音源，换一首试试吧。",
   LIBRARY_FULL: "喜欢的歌已满 100 首，先移除一首吧。",
   CHANGED_TRACK: "已经换歌，请刷新后再试。",
@@ -845,7 +852,7 @@ let tab = "remote",
 const tabs = ["local", "remote", "saved"];
 function showPhone() {
   if (studio) {
-    studio.update({ room, user: me?.user, people, events, topic, pins, saved: state.saved.map(lookup).filter(Boolean) });
+    studio.update({ room, user: me?.user, canMail, people, events, topic, pins, saved: state.saved.map(lookup).filter(Boolean) });
     return;
   }
   const local = online().filter((p) => p.local),
@@ -1013,6 +1020,16 @@ function dailyCard() {
       "来信吉",
       "今天的一声招呼，也许会多一个茶友。",
       "我来茶室报到啦，大家好呀！",
+    ],
+    [
+      "商谈吉",
+      "橘色发夹落在书桌上。今晚，留一点时间听朋友说说话。",
+      "有人想来一场人生商谈吗？",
+    ],
+    [
+      "夜行吉",
+      "在末班车的窗户上，发现了一枚黑猫爪印。",
+      "还没睡的各位，今天过得怎么样？",
     ],
   ];
   const i = fingerprint(day + (me?.user || "")) % cards.length;
@@ -1401,6 +1418,8 @@ function accountChanged(next) {
   pause();
   dialog.close();
   me = null;
+  canMail = false;
+  showPhone();
   canPin = false;
   revision = "";
   lastBeat = 0;
@@ -1448,7 +1467,7 @@ function sharingOptions() {
 let readTimer, typingTimer, typingAt = 0;
 const sentReads = new Map();
 function chatVisible() {
-  return !preview && canSignal && ready && me && !document.hidden && document.hasFocus() &&
+  return !tucked && !preview && canSignal && ready && me && !document.hidden && document.hasFocus() &&
     !document.querySelector('#blog-toggle[aria-expanded="true"], #tea-blog details[open]') &&
     !dialog.open && !sheet.open && !$("liveNight")?.open && !historyBox.closest("[inert]") &&
     $("picker").hidden && $("suggestions").hidden;
@@ -1697,6 +1716,7 @@ function changeRoom(key) {
   stopTyping();
   pause();
   room = key;
+  canMail = false;
   ready = false;
   events = [];
   activity = [];
@@ -1745,7 +1765,7 @@ async function load() {
         JSON.stringify(pins) !== JSON.stringify(data.pins) ||
         me?.user !== data.me?.user ||
         !ready;
-      ({ events, activity = [], reads = [], canSignal = false, people, pins, topic, me, revision, canPin } = data);
+      ({ events, activity = [], reads = [], canSignal = false, canMail = false, people, pins, topic, me, revision, canPin } = data);
       const names = (data.typing ?? []).map(member).filter(Boolean).map(nick);
       typingText = names.length
         ? `${names.slice(0, 2).join("、")}${names.length > 2 ? "等" : ""}正在输入…` : "";
@@ -1848,8 +1868,8 @@ if (!audition) {
     studio = createStudio({
       toast,
       chat: {
-        rooms, nick, site, clock, jump, mention, changeRoom, insert, dailyCard, media,
-        request, settings, audition, readonly: preview && !audition,
+        rooms, nick, site, clock, jump, replyTo, mention, changeRoom, insert, dailyCard, media,
+        request, settings, audition, pocket, readonly: preview && !audition,
         refresh: () => { revision = ""; load().then(bottom); },
         sound: state.sound, toggleSound: () => $("sound").click(),
       },
@@ -1866,6 +1886,20 @@ if (!audition) {
       $("foldStudio").onclick = () => togglePhone(false);
       $("liveRadio").onclick = () => { togglePhone(true); studio.openRadio(); };
       studio.onReveal = () => togglePhone(true);
+      if (pocket) {
+        document.body.classList.add("pocket-tea");
+        $("tea-blog").hidden = true;
+        $("foldStudio").textContent = "去聊天";
+        $("foldStudio").setAttribute("aria-label","去聊天");
+        $("livePhone").click();
+        window.addEventListener("message", (event) => {
+          if (event.origin !== location.origin || event.source !== window.parent || event.data?.type !== "tea:visibility") return;
+          tucked = !event.data.open;
+          if (tucked) stopTyping();
+          else { fit(); scheduleRead(); }
+        });
+        window.parent.postMessage({ type: "tea:ready" }, location.origin);
+      }
     }
     if (!audition) resumeWaline().catch((e) => toast(e.message));
     connect();

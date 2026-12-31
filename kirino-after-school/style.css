@@ -43,7 +43,8 @@ button {
     background-color 0.14s,
     box-shadow 0.14s;
 }
-button:active {
+/* The handset cover needs its 180° transform throughout a press to keep the same hit target. */
+button:active:not(:where(.cover)) {
   transform: translateY(2px);
 }
 button:focus-visible,

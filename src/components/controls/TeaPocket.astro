@@ -1,0 +1,110 @@
+---
+import { Icon } from "astro-icon/components";
+---
+<div id="tea-pocket">
+  <button class="pocket-key" type="button" aria-label="打开茶室翻盖机" aria-controls="pocket-panel"
+    title="茶室翻盖机" aria-expanded="false">
+    <span class="outer-display" aria-hidden="true">✦</span>
+    <span class="pocket-light"></span>
+  </button>
+  <section id="pocket-panel" aria-label="随身茶室" hidden>
+    <div class="pocket-bar">
+      <span>放学后茶会</span>
+      <button type="button" data-tuck aria-label="收起，保持连接" title="收起，保持连接">
+        <Icon name="material-symbols:remove-rounded" size={21}/>
+      </button>
+      <button type="button" data-end aria-label="断开茶室并停止收听" title="断开茶室并停止收听">
+        <Icon name="material-symbols:close-rounded" size={21}/>
+      </button>
+    </div>
+    <iframe title="随身茶室和点歌台" referrerpolicy="same-origin"></iframe>
+  </section>
+</div>
+<script>
+  const dock = document.querySelector<HTMLElement>("#tea-pocket")!;
+  const key = dock.querySelector<HTMLButtonElement>(".pocket-key")!;
+  const display = dock.querySelector<HTMLElement>(".outer-display")!;
+  const panel = dock.querySelector<HTMLElement>("#pocket-panel")!;
+  const frame = panel.querySelector("iframe")!;
+  const tuck = dock.querySelector<HTMLButtonElement>("[data-tuck]")!;
+  const end = dock.querySelector<HTMLButtonElement>("[data-end]")!;
+  const demo = import.meta.env.DEV && new URLSearchParams(location.search).has("tea-demo");
+  let playing = false;
+
+  function signal() {
+    frame.contentWindow?.postMessage({type:"tea:visibility",open:!panel.hidden}, location.origin);
+  }
+  function toggle(open: boolean) {
+    panel.hidden = !open;
+    key.hidden = open;
+    key.setAttribute("aria-expanded",String(open));
+    if (open && !frame.hasAttribute("src")) {
+      frame.src = demo ? "/chat/?pocket&radio" : "/chat/?pocket";
+    } else signal();
+    (open ? tuck : key).focus({preventScroll:true});
+  }
+  function update(count: number, listening: boolean) {
+    if (listening && !playing) {
+      const music = (window as Window & {__fireflyMusic?:{stop():void}}).__fireflyMusic;
+      music?.stop();
+    }
+    playing = listening;
+    display.textContent = count ? "✉" : playing ? "♫" : "✦";
+    key.classList.toggle("lit",count>0);
+    key.title = "茶室翻盖机" + (count ? " · " + count + " 封新信" : "") + (playing ? " · 正在收听" : "");
+    key.setAttribute("aria-label","打开" + key.title);
+  }
+  key.onclick = () => toggle(true);
+  tuck.onclick = () => toggle(false);
+  end.onclick = () => {
+    toggle(false);
+    frame.removeAttribute("src");
+    update(0,false);
+  };
+  window.addEventListener("message", event => {
+    if (!frame.hasAttribute("src") || event.origin !== location.origin || event.source !== frame.contentWindow) return;
+    if (event.data?.type === "tea:ready") signal();
+    if (event.data?.type === "tea:status" && Number.isSafeInteger(event.data.count)) {
+      update(event.data.count,event.data.listening === true);
+    }
+  });
+  dock.addEventListener("keydown", event => {
+    if (event.key === "Escape" && !panel.hidden) toggle(false);
+  });
+</script>
+<style>
+  #tea-pocket {
+    position:fixed; z-index:1001; right:max(.9rem,env(safe-area-inset-right));
+    bottom:max(.7rem,env(safe-area-inset-bottom)); color:#2c263b;
+  }
+  #tea-pocket [hidden] { display:none }
+  #tea-pocket button { cursor:pointer; color:inherit; display:grid; place-items:center }
+  #tea-pocket .pocket-key {
+    position:relative; width:40px; height:49px; padding:0; border-radius:9px 9px 12px 12px;
+    background:linear-gradient(135deg,#ffbad0 35%,#ff95b5 35%); border:2px solid;
+    box-shadow:inset 2px 2px #ffe1eb,inset -2px -3px #e46292,2px 2px #30243b;
+    transform:rotate(8deg); transition:transform .2s;
+  }
+  #tea-pocket .pocket-key:hover { transform:rotate(0) translateY(-3px) }
+  .outer-display {
+    border-radius:4px; margin-top:5px; width:26px; text-align:center; font:700 13px/17px sans-serif;
+    color:#ffdf86; background:#362f4e; box-shadow:0 1px #ffc8d6;
+  }
+  .pocket-light { position:absolute; top:5px; right:8px; width:6px; height:6px; border-radius:50%; background:#9df6df; border:1px solid }
+  .lit .pocket-light { background:#ffe370; box-shadow:0 0 6px 2px #fffbb4 }
+  #pocket-panel {
+    display:flex; flex-direction:column; width:min(394px,calc(100vw - 28px));
+    height:min(752px,calc(100dvh - 32px - env(safe-area-inset-bottom)));
+    background:#fff5db; overflow:hidden; border:2px solid; border-radius:20px;
+    box-shadow:3px 4px #30243b,0 10px 35px #30243b30;
+  }
+  .pocket-bar { display:flex; flex-shrink:0; align-items:center; border-bottom:2px solid; background:#ffb0c9; padding-left:16px; font-size:14px; font-weight:800 }
+  .pocket-bar span { margin-right:auto }
+  .pocket-bar button { width:42px; height:40px; background:transparent }
+  .pocket-bar button:hover { background:#ffdc95 }
+  #pocket-panel iframe { width:100%; flex:1; min-height:0; border:0 }
+  @media (min-width:610px) and (max-height:630px) {
+    #pocket-panel { width:min(700px,calc(100vw - 28px)) }
+  }
+  @media (prefers-reduced-motion:reduce) { #tea-pocket .pocket-key { transition:none } }
+</style>

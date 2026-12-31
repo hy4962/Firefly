@@ -15,7 +15,8 @@ function collect(source) {
   if (matchMedia('(prefers-reduced-motion: reduce)').matches || document.querySelector('.tea-quiet')) return;
   const destination=matchMedia('(max-width:900px)').matches
     ? document.getElementById('livePhone')
-    : document.querySelector('.launcher:not(.behind) button[aria-label="收藏夹"]') || document.querySelector('.keitai .glass');
+    : document.querySelector('.launcher:not(.behind) button[aria-label="收藏夹"]') ||
+      document.querySelector('.keitai.folded .cover-clock') || document.querySelector('.keitai .glass');
   if(!destination || !source.animate) return;
   const start=source.getBoundingClientRect(), end=destination.getBoundingClientRect();
   const x=start.left+start.width/2, y=start.top+start.height/2;

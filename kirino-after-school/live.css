@@ -101,17 +101,17 @@
 .serial-live .flying-star { position:fixed; width:34px; height:34px; z-index:20; color:var(--ink); fill:#ffda4d; pointer-events:none; filter:drop-shadow(2px 2px var(--ink)) }
 .serial-live .actions #readingMode:disabled { opacity:.6 }
 @media(min-width:901px) {
-  .serial-live .poster .keitai { position:absolute; top:clamp(165px,22%,188px); width:clamp(266px,min(71cqw,38dvh),398px); height:calc(100% - clamp(165px,22%,188px) - 28px); min-height:0; grid-template-rows:minmax(0,1fr) clamp(18px,2.2dvh,25px) min(15dvh,29cqw,160px) }
+  .serial-live .poster .keitai { position:absolute; top:clamp(165px,22%,188px); width:clamp(266px,min(71cqw,38dvh),398px); height:calc(100% - clamp(165px,22%,188px) - 28px); min-height:0; grid-template-rows:minmax(0,1fr) clamp(18px,2.2dvh,25px) clamp(106px,15dvh,160px) }
   .serial-live .poster .launcher { grid-template-columns:minmax(0,1fr) }
   .serial-live .poster .os-status strong { font-size:clamp(9px,4.2cqw,13px) }
   .serial-live .poster .os-status time { font-size:clamp(11px,4.7cqw,16px) }
   .serial-live .poster .app-name { font-size:clamp(11px,5cqw,15px) }
   .serial-live .poster .pendant { left:100%; top:64% }
   .serial-live .poster .os-status { height:clamp(20px,3.1dvh,32px) }
-  .serial-live .poster .keyboard { padding-block:2% 4% }
+  .serial-live .poster .keyboard { padding-block:8px 16px }
   .serial-live .poster .receiver { height:7% }
   .serial-live .poster .engraved { height:6.5% }
-  .serial-live main.with-phone .poster .keitai { width:min(84cqw,50dvh,435px); height:92%; top:4% }
+  .serial-live main.with-phone .poster .keitai { width:min(84cqw,50dvh,435px); height:92%; top:4%; grid-template-rows:minmax(0,1fr) clamp(18px,2.2dvh,25px) clamp(106px,17dvh,168px) }
   .serial-live main.with-phone #foldStudio { display:flex }
 }
 .serial-live #foldStudio { position:absolute; right:8px; top:max(8px,env(safe-area-inset-top)); z-index:6; background:white; width:36px; height:36px; border:2px solid; border-radius:50%; box-shadow:1px 2px var(--ink) }
@@ -173,3 +173,15 @@
   .serial-live .poster .keitai { height:92%; top:4%; width:max(253px,min(75cqw,50dvh)); rotate:none }
 }
 @media(prefers-reduced-motion:reduce) { .serial-live .poster .keitai { transition:none } }
+.pocket-tea #tea-blog,.pocket-tea #blog-toggle,.pocket-tea .classic-link { display:none }
+.pocket-tea .mini-cover { padding-right:4px }
+.serial-live.pocket-tea #foldStudio { width:auto; height:30px; padding:0 10px; border-radius:16px; font-size:13px; font-weight:bold }
+@media (min-width:901px) and (max-height:560px) {
+  .serial-live .poster .keitai,.serial-live main.with-phone .poster .keitai { grid-template-rows:minmax(0,1fr) 14px clamp(64px,18dvh,96px) }
+  .serial-live .poster .keyboard { grid-template-columns:1fr clamp(51px,14dvh,71px) 1fr; padding:1% 6% 3% }
+  .serial-live .poster .softkeys button svg { width:15px; height:15px }
+  .serial-live .poster .ok { font-size:12px }
+}
+@media (max-width:900px) and (min-height:561px) {
+  .serial-live .poster .keyboard { padding-block:8px 16px }
+}

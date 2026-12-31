@@ -7,6 +7,7 @@ import BackToTop from "./BackToTop.astro";
 import FloatingTOC from "./FloatingTOC.astro";
 import ImmersiveReading from "./ImmersiveReading.astro";
 import ImmersiveTOC from "./ImmersiveTOC.astro";
+import TeaPocket from "./TeaPocket.astro";
 
 interface Props {
 	headings?: MarkdownHeading[];
@@ -30,6 +31,7 @@ const immersiveReadingEnabled =
   <BackToHome />
   <BackToTop />
 </div>
+<TeaPocket />
 
 <style>
   .floating-controls-container {

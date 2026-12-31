@@ -24,6 +24,8 @@ import {
 
 import { imageType } from "./content.mjs";
 import { station, search, lyrics } from "./radio.mjs";
+import { postOffice } from "./letters.mjs";
+const letters = postOffice("/state/letters");
 const radios = new Map();
 import { authenticate, isProfileAvatar } from "./waline.mjs";
 const origins = new Set(["https://www.0dm.cn", "https://0dm.cn"]);
@@ -147,7 +149,7 @@ async function handle(req, res) {
     const guest = me;
     me = await authenticate(
       req.headers.authorization,
-      !["GET /events", "POST /heartbeat", "POST /signal", "GET /radio", "GET /songs", "GET /lyrics", "GET /book", "POST /listen"].includes(route),
+      !["GET /events", "GET /letters", "POST /heartbeat", "POST /signal", "GET /radio", "GET /songs", "GET /lyrics", "GET /book", "POST /listen"].includes(route),
       () => {
         limit("waline:" + ip, 12, 3600000);
         limit("waline", 80, 3600000);
@@ -209,6 +211,8 @@ async function handle(req, res) {
   if (
     ![
       "GET /events",
+      "GET /letters",
+      "POST /letters",
       "GET /radio",
       "GET /book",
       "POST /radio",
@@ -227,6 +231,15 @@ async function handle(req, res) {
   if (!["local", "lobby"].includes(which))
     throw new Problem(400, "INVALID_ROOM");
   const r = await room(which);
+  if (route === "GET /letters" || route === "POST /letters") {
+    if (!me?.waline) throw new Problem(403, "LETTERS_LOGIN");
+    const body = req.method === "POST" ? await parse(req) : undefined;
+    if (body?.action === "send") {
+      limit("mail:" + me.user, 5, 60000);
+      limit("mail-ip:" + ip, 30, 60000);
+    }
+    return letters(me, members(r), body);
+  }
   if (["GET /radio", "GET /book", "POST /radio", "POST /listen"].includes(route)) {
     if (!radios.has(which)) radios.set(which, station(`/state/radio-${which}.json`));
     const radio = radios.get(which);
@@ -259,6 +272,7 @@ async function handle(req, res) {
       events,
       activity: r.activity,
       canSignal: !!me && Object.hasOwn(r.names, me.user),
+      canMail: !!me?.waline,
       ...roomSignals(r, me?.user),
       people,
       pins: r.pins,
