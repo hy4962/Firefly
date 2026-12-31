@@ -65,8 +65,16 @@
   }
   export function setSound(value) { sound = value; }
   export function showChat() {
-    if (mobile.matches) mobileChat = true;
+    if (mobile.matches) {
+      mobileChat = true;
+      const toggle = document.getElementById("livePhone");
+      if (toggle) {
+        main.classList.remove("with-phone");
+        toggle.setAttribute("aria-pressed", "false");
+      }
+    }
   }
+  export function openPhone() { home(); }
   export function openRadio() { launch("radio"); }
   export function reveal(track) {
     launch("radio");
@@ -123,6 +131,12 @@
   function keydown(e) {
     if (e.defaultPrevented || e.isComposing || e.altKey || e.ctrlKey || e.metaKey ||
         document.querySelector("dialog[open]") || e.target.closest("input,textarea,[contenteditable]")) return;
+    const close = document.getElementById("foldStudio");
+    if (close && mobileChat) return;
+    if (close && main.classList.contains("with-phone") && e.key === "Escape" && !active) {
+      close.click();
+      return;
+    }
     if (e.key === "Escape" && (active || mobileChat)) {
       back();
       return;
@@ -149,7 +163,7 @@
     document.querySelector(".topbar").prepend(returnKey);
     const timer = setInterval(() => now = new Date(), 10000);
     function resize() {
-      mobileChat = mobile.matches && !!document.getElementById("livePhone");
+      mobileChat = mobile.matches && !!document.getElementById("livePhone") && !main.classList.contains("with-phone");
       desk.inert = mobile.matches && !mobileChat;
     }
     mobile.addEventListener("change", resize);

@@ -10,6 +10,13 @@ import {
 ("use strict");
 const $ = (id) => document.getElementById(id);
 const icons = {
+  phone: '<rect x="6" y="3" width="12" height="19" rx="3"/><path d="M8 3V1m-2 12h12M10 7h4m-4 10h.1m4 0h.1"/>',
+  radio: '<rect x="2" y="7" width="20" height="14" rx="3"/><path d="m5 7 14-5M6 12h5m-5 4h3"/><circle cx="16" cy="14" r="3"/>',
+  stars: '<path d="M10 4q0 9 8 9-8 0-8 9 0-9-8-9 8 0 8-9ZM19 2v6m-3-3h6m-2 12v4m-2-2h4"/>',
+  panels: '<path d="M3 3h18v18H3zM3 13h18M14 3l-3 10"/>',
+  strip: '<path d="M3 3h18v18H3zM3 9h18M3 15h18"/>',
+  moon: '<path d="M21 13A9 9 0 1 1 11 3a7 7 0 0 0 10 10Z"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/>',
   user: '<circle cx="12" cy="8" r="4"/><path d="M4 21v-1a8 7 0 0 1 16 0v1"/>',
   at: '<circle cx="12" cy="12" r="4"/><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-5 8.66"/>',
   down: '<path d="M12 3v13m-6-6 6 6 6-6M5 21h14"/>',
@@ -86,6 +93,39 @@ const historyBox = $("history"),
   dialog = $("dialog"),
   content = $("content"),
   sheet = $("phoneSheet");
+if ($("nightMode")) {
+  const root = document.documentElement, toggle = $("nightMode");
+  function paintMode() {
+    const dark = root.classList.contains("tea-dark");
+    toggle.innerHTML = icon(dark ? "sun" : "moon");
+    toggle.title = dark ? "切换到黄昏" : "切换到夜间";
+    toggle.setAttribute("aria-pressed", String(dark));
+    document.querySelector('meta[name="theme-color"]').content = dark ? "#242544" : "#ffda61";
+  }
+  paintMode();
+  toggle.onclick = () => {
+    const dark = root.classList.toggle("tea-dark");
+    paintMode();
+    try { localStorage.setItem("tea.manga.night", dark ? "1" : "0"); }
+    catch { toast("阅读偏好仅在本页生效"); }
+  };
+  const reading = $("readingMode");
+  function paintReading() {
+    const strip = root.classList.contains("tea-strip");
+    reading.setAttribute("aria-pressed", String(!strip));
+    reading.innerHTML = icon(strip ? "panels" : "strip") + (strip ? "分镜" : "长卷");
+    reading.title = strip ? "切换到漫画分镜" : "切换到单列长卷";
+  }
+  paintReading();
+  reading.onclick = () => {
+    const point = !atEnd() && comic?.anchor();
+    const strip = root.classList.toggle("tea-strip");
+    paintReading();
+    if (!point || !comic.restore(point)) bottom();
+    try { localStorage.setItem("tea.manga.strip", strip ? "1" : "0"); }
+    catch { toast("阅读偏好仅在本页生效"); }
+  };
+}
 let audioCtx, toastTimer;
 const state = { saved: [], sound: false };
 try {
@@ -321,6 +361,17 @@ function jump(m) {
   // Center within the log only; scrollIntoView also moves the clipped page.
   const row = target.getBoundingClientRect();
   const log = historyBox.getBoundingClientRect();
+  if (comic && (row.top < log.top || row.bottom > log.bottom)) {
+    const origin = comic.anchor();
+    const back = $("backToReply");
+    if (origin) {
+      back.hidden = false;
+      back.onclick = () => {
+        back.hidden = true;
+        if (!comic.restore(origin)) toast("刚才的位置已不在最近记录中");
+      };
+    }
+  }
   historyBox.scrollTop += row.top - log.top + (row.height - log.height) / 2;
   target.classList.add("flash");
   setTimeout(() => target.classList.remove("flash"), 900);
@@ -546,7 +597,10 @@ historyBox.onscroll = () => {
   $("latest").hidden = atEnd();
   $("latest").textContent = unread ? `${unread} 条新消息 ↓` : "回到底部 ↓";
 };
-$("latest").onclick = bottom;
+$("latest").onclick = () => {
+  if ($("backToReply")) $("backToReply").hidden = true;
+  bottom();
+};
 historyBox.addEventListener(
   "load",
   () => {
@@ -561,6 +615,47 @@ function hit(m) {
     el("div", "", summary(m)),
   );
   return btn;
+}
+function showDiscussion(id, rows) {
+  const list = el("div", "discussion");
+  list.id = "results";
+  list.dataset.origin = id;
+  const names = new Map(rows.map(m => [m.id, m.name]));
+  for (const m of rows) {
+    const item = el("div", "exchange");
+    if (m.id === id) item.setAttribute("aria-current", "true");
+    const locate = button("", "excerpt-link", () => jump(m.original));
+    const to = names.get(m.reply);
+    locate.title = "回到聊天记录";
+    locate.append(
+      el("b", "", m.name + (to ? " → " + to : "")),
+      el("small", "", day(m.time) + " " + clock(m.time) + (m.edited ? " · 已编辑" : "")),
+      el("span", "", (m.sticker ? "[贴纸] " : m.media ? "[图片] " : "") + m.body),
+    );
+    item.append(locate, button("回复", "reply-link", () => replyTo(m.original)));
+    list.append(item);
+  }
+  const sky = button("在夜空中查看 ✧", "pill", () => {
+    dialog.close();
+    comic.openSky(id);
+  });
+  openDialog("这段对话 · " + rows.length, el("small", "", "仅显示最近记录中的关联消息，点正文定位原文。"), list, sky);
+  const current = list.querySelector("[aria-current]");
+  if (current) list.scrollTop += current.getBoundingClientRect().top - list.getBoundingClientRect().top - 28;
+}
+function refreshDiscussion() {
+  const list = content.querySelector(".discussion");
+  if (!dialog.open || !list) return;
+  const id = list.dataset.origin;
+  const rows = comic.discussion(id);
+  if (!rows.length) {
+    dialog.close();
+    toast("原消息已撤回或移出最近记录");
+    return;
+  }
+  const top = list.scrollTop;
+  showDiscussion(id, rows);
+  $("results").scrollTop = top;
 }
 function profile(m) {
   const current = member(m.sender),
@@ -675,9 +770,10 @@ function replyTo(m) {
   if (busy) return;
   if (dialog.open) dialog.close();
   picker(false);
-  draft().quote = m;
+  draft().quote = lookup(m.id);
+  if (!draft().quote) return toast(errors.OLD_REPLY);
   composeBar();
-  input.focus();
+  input.focus({ preventScroll: true });
 }
 function details(m) {
   const actions = el("div", "options");
@@ -711,6 +807,8 @@ function details(m) {
       }
     }),
   );
+  if (comic?.discussion(m.id).length > 1)
+    actions.prepend(button("看这段对话", "pill", () => showDiscussion(m.id, comic.discussion(m.id))));
   if (canPin)
     actions.append(
       button(
@@ -1375,6 +1473,7 @@ input.addEventListener("blur", stopTyping);
 window.addEventListener("blur", stopTyping);
 window.addEventListener("focus", scheduleRead);
 dialog.addEventListener("close", scheduleRead);
+$("liveNight")?.addEventListener("close", scheduleRead);
 function settings() {
   if (busy) return;
   if (audition) return openDialog("本地试听", sharingOptions(), el("small", "", "不会连接正式茶室"));
@@ -1633,8 +1732,10 @@ async function load() {
       const names = (data.typing ?? []).map(member).filter(Boolean).map(nick);
       typingText = names.length
         ? `${names.slice(0, 2).join("、")}${names.length > 2 ? "等" : ""}正在输入…` : "";
-      if (draft().quote && activity.some((a) => a.id === draft().quote.id))
-        draft().quote = null;
+      if (draft().quote) {
+        draft().quote = lookup(draft().quote.id);
+        if (!draft().quote) toast(errors.OLD_REPLY);
+      }
       if (last && events.at(-1)?.id !== last.id) {
         const i = events.findIndex((m) => m.id === last.id);
         if (i >= 0) {
@@ -1678,6 +1779,8 @@ async function load() {
   }
 }
 function connect() {
+  if ($("backToReply")) $("backToReply").hidden = true;
+  typingText = "";
   nav();
   roster();
   composeBar();
@@ -1686,9 +1789,12 @@ function connect() {
   historyBox.replaceChildren(el("p", "quiet", `正在接入${rooms[room]}…`));
   load();
 }
-document.addEventListener("visibilitychange", () =>
-  document.hidden ? pause() : load(),
-);
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) {
+    stopTyping();
+    pause();
+  } else load();
+});
 window.addEventListener("online", load);
 window.addEventListener("pageshow", (e) => {
   if (e.persisted) load();
@@ -1719,9 +1825,9 @@ if (!audition) {
   ]).then(([{ createStudio }, live]) => {
     if (live) comic = live.createComic({
       historyBox, nick, site, media, avatar, profile, details, replyTo, jump,
-      toggleSaved, bodyOf, receiptRow, member, activityLabels, toast, load,
+      toggleSaved, bodyOf, receiptRow, member, activityLabels, toast, load, showDiscussion, refreshDiscussion,
     });
-    else if ($("nightSky")) $("nightSky").hidden = true;
+    else if ($("nightSky")) $("nightSky").hidden = $("readingMode").hidden = true;
     studio = createStudio({
       toast,
       chat: {
@@ -1733,12 +1839,16 @@ if (!audition) {
     });
     if ($("livePhone")) {
       const togglePhone = (open) => {
+        if (!open) studio.showChat();
         document.querySelector("main").classList.toggle("with-phone", open);
         $("livePhone").setAttribute("aria-pressed", String(open));
+        if (!open && window.innerWidth <= 900) $("livePhone").focus({ preventScroll: true });
         if ($("latest").hidden) requestAnimationFrame(bottom);
       };
-      $("livePhone").onclick = () => togglePhone($("livePhone").getAttribute("aria-pressed") !== "true");
+      $("livePhone").onclick = () => { togglePhone(true); studio.openPhone(); };
+      $("foldStudio").onclick = () => togglePhone(false);
       $("liveRadio").onclick = () => { togglePhone(true); studio.openRadio(); };
+      studio.onReveal = () => togglePhone(true);
     }
     if (!audition) resumeWaline().catch((e) => toast(e.message));
     connect();

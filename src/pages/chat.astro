@@ -1,19 +1,26 @@
 ---
 import "../../kirino-after-school/style.css";
 import "../../kirino-after-school/live.css";
+import { getImage } from "astro:assets";
+import hero from "../../kirino-after-school/assets/kirino-phone.png";
+const art = await getImage({src:hero,width:196,format:"webp"});
 ---
 <!doctype html>
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#fff7e6">
+  <meta name="theme-color" content="#ffda61">
   <meta name="referrer" content="strict-origin">
   <title>放学后茶会！ · 折腾进行时</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cg fill='%23ff81ad' stroke='%23242031' stroke-width='2' transform='rotate(20 16 16)'%3E%3Crect x='3' y='7' width='26' height='7' rx='2'/%3E%3Crect x='3' y='18' width='26' height='7' rx='2'/%3E%3C/g%3E%3C/svg%3E">
   <meta name="robots" content="noindex" />
   <script is:inline>
     document.documentElement.classList.add("tea-boot");
+    try {
+      document.documentElement.classList.toggle("tea-dark", localStorage.getItem("tea.manga.night") === "1");
+      document.documentElement.classList.toggle("tea-strip", localStorage.getItem("tea.manga.strip") === "1");
+    } catch {}
     setTimeout(() => document.documentElement.classList.remove("tea-boot"), 5000);
   </script>
   <style is:global>
@@ -30,6 +37,7 @@ import "../../kirino-after-school/live.css";
 </svg>
 <main>
   <aside class="poster">
+    <button id="foldStudio" aria-label="收起翻盖机，回到茶室" title="回到茶室" data-icon="close"></button>
     <div class="sun"></div>
     <a href="/" class="home" aria-label="回到博客">← 博客</a>
     <svg class="deco twinkle"><use href="#shine"/></svg>
@@ -92,27 +100,33 @@ import "../../kirino-after-school/live.css";
     </div>
   </aside>
   <section class="desk" aria-label="放学后聊天室">
+    <div class="mini-cover">
+      <a href="/" aria-label="回到博客">‹ 放学后<b>茶会！</b></a>
+      <button id="livePhone" aria-pressed="false" title="翻盖机"><span data-icon="phone"></span>翻盖机</button>
+      <button id="liveRadio" title="打开点歌台"><span data-icon="radio"></span>点歌台</button>
+      <button id="nightSky" title="打开夜空" aria-label="打开夜空"><span data-icon="stars"></span>夜空</button>
+    </div>
     <div class="topbar">
-      <a class="live-home" href="/">← 回博客</a>
       <nav aria-label="切换聊天室" id="rooms"></nav>
       <div class="actions">
-        <button id="livePhone" aria-pressed="false">翻盖机</button>
-        <button id="liveRadio">♫ 点歌台</button>
-        <a href="/chat-classic/" class="classic-link">旧版</a>
-        <button id="nightSky" title="打开夜空" aria-label="打开夜空">✦</button>
+        <button id="readingMode" title="切换阅读排版" aria-label="漫画分镜" aria-pressed="true"></button>
         <button data-icon="search" id="search" title="搜索当前房间" aria-label="搜索当前房间"></button>
         <button data-icon="volume" id="sound" title="提示音" aria-label="提示音"></button>
+        <button id="nightMode" data-icon="moon" title="夜间阅读" aria-label="夜间阅读" aria-pressed="false"></button>
         <button id="account" title="使用 Waline 登录"><span data-icon="user"></span>登录</button>
       </div>
     </div>
     <div class="paper">
       <header>
-        <button id="notice" title="查看公告"><span data-icon="megaphone"></span><span id="topic">正在接入互联茶室…</span></button>
+        <button id="notice" title="查看公告"><span class="news-art" style={`--cover-art:url("${art.src}")`} aria-hidden="true"></span><strong>号外!</strong><span id="topic">正在接入互联茶室…</span></button>
         <button id="members" title="查看在线成员"><span id="faces"></span><i></i><span id="count">连接中</span></button>
       </header>
       <div id="history" aria-live="off" tabindex="0" aria-label="聊天记录" role="log"></div>
-      <button id="latest" hidden>回到底部 ↓</button>
       <footer>
+        <div class="reading-tools">
+          <button id="backToReply" hidden>↩ 返回刚才的位置</button>
+          <button id="latest" hidden>回到底部 ↓</button>
+        </div>
         <div id="picker" hidden></div>
         <div id="preview" hidden></div>
         <div id="suggestions" hidden></div>
@@ -125,7 +139,7 @@ import "../../kirino-after-school/live.css";
           <textarea id="message" rows="1" placeholder="说点什么吧…" maxlength="800" aria-label="消息"></textarea>
           <button id="send" title="发送 (Enter)" aria-label="发送"><span>发送</span><span data-icon="send"></span></button>
         </form>
-        <div class="status"><button id="identity"></button><span id="sync" role="status"></span></div>
+        <div class="status"><button id="identity"></button><a class="classic-link" href="/chat-classic/">经典版 ↗</a><span id="sync" role="status"></span></div>
       </footer>
     </div>
   </section>

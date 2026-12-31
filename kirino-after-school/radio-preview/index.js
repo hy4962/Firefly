@@ -55,6 +55,7 @@ export function createStudio({ toast, chat }) {
   return {
     update: phone.update,
     showChat: phone.showChat,
+    openPhone: phone.openPhone,
     openRadio: phone.openRadio,
     setSound: phone.setSound,
     async request(key, path, body) {
@@ -150,6 +151,7 @@ export function createStudio({ toast, chat }) {
       button.title = "在点歌台查看《" + song.title + "》";
       button.onclick = () => {
         document.getElementById("dialog").close();
+        this.onReveal?.();
         phone.reveal(song);
       };
       return button;

@@ -16,7 +16,8 @@
     return { update };
   }
   $: m=row.m;
-  $: parent=graph.nodes.get(m.reply)?.m;
+  $: node=graph.nodes.get(m.id);
+  $: parent=node?.parent?.m;
   $: saved=stars.includes(m.id);
   $: gap=parent?(Date.parse(day(m.time).replaceAll('.','-'))-Date.parse(day(parent.time).replaceAll('.','-')))/86400000:0;
   $: media=m.photo||m.sticker;
@@ -33,6 +34,7 @@
 </script>
 {#if row.bookmark}<div class="bookmark"><span class="pins"></span>从这里继续阅读</div>{/if}
 <div role="group" id={m.id} data-event={m.id} tabindex="-1" class:target={highlight===m.id} class:scene
+  style:--span={row.span} class:stickerPanel={live && m.sticker} class:savedPanel={live && saved}
   class:opening={m.id==='A1'&&!m.kind} class:joined={row.joined} class:system={m.kind} class="event"
   on:pointerdown={hold} on:pointerup={cancel} on:pointermove={cancel} on:pointercancel={cancel}>
   {#if m.kind}
@@ -60,7 +62,7 @@
                 </button>
                 {#if gap>0}<button on:click={e=>sky(e,m.id)}>看回声</button>{/if}
               </div>
-            {:else if m.reply}<small>原消息已不可用</small>{/if}
+            {:else if m.reply}<small>原消息已撤回或不在最近记录中</small>{/if}
             {#if live}
               <div class="rich" use:insert={()=>live.bodyOf(m.original)}></div>
             {:else}
@@ -88,6 +90,11 @@
             <button class="more" aria-label={'更多：'+m.name} title="更多" on:click={()=>action('消息操作',m)}><More size={19}/></button>
           </div>
         </div>
+        {#if live && node?.directReplies}
+          <button class="conversation" on:click={()=>live.discuss(m.id)} title="看这段对话">
+            <Reply size={14}/>{node.directReplies} 条回复
+          </button>
+        {/if}
         {#if live && m.seen?.length}<div use:insert={()=>live.receiptRow(m.seen)}></div>{/if}
       </div>
     </div>

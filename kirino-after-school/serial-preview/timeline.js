@@ -11,12 +11,36 @@ export function paginate(events,bookmark) {
       days.push(m);
     }
     const joined=!start && m.id!==bookmark && head && short(m) && head.sender===m.sender &&
+      head.actor===m.actor && !m.edited && !m.mentions?.length &&
       Math.abs(m.time-head.time)<=90000 && count<3;
     if(!joined) { head=short(m)?m:null; count=0; }
     count++;
     rows.push({m,start,joined,bookmark:bookmark===m.id && visible(m)});
   }
   return {days,rows};
+}
+
+// 从左到右连续排版。跨日、房间动态、长消息和照片独占一行，不用 dense 补位。
+export function panels(events) {
+  const { rows } = paginate(events);
+  const compact = m => !m.kind && !m.photo && !m.song && m.body.length <= 64 &&
+    m.body.split('\n').length <= 3 && !m.parts?.some(part => part.image && !part.small);
+  let pending, strip = 0;
+  for (const row of rows) {
+    row.joined = false;
+    row.span = 12;
+    if (row.start || !compact(row.m)) pending = null;
+    if (!compact(row.m)) continue;
+    if (!pending) { pending = row; continue; }
+    const small = pending.m.sticker !== row.m.sticker
+      ? pending.m.sticker
+      : strip % 2 === 1;
+    pending.span = small ? 5 : 7;
+    row.span = 12 - pending.span;
+    strip++;
+    pending = null;
+  }
+  return rows;
 }
 
 // Only the scrollport moves. Keep a snapshot from before the next browser reflow.

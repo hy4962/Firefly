@@ -27,6 +27,7 @@
   export let scope = 'current';
   export let selected;
   export let locate;
+  export let reply = undefined;
   export let leave;
   export let favorite;
   export let rename;
@@ -36,6 +37,7 @@
   let back, chart, width = 0, height = 0, list = false, filter = 'all', author = '';
   let expanded = false, playing = false, timer, audio = null, nameDraft = '';
   const filters = [['all', '全部', Sparkles], ['saved', '收藏', Star], ['mentions', '提及我', At], ['images', '图片', ImageIcon]];
+  if (reply) filters.push(['discussion','已存对话',Reply]);
   const tint = ['#ffd18c', '#a5e4cc', '#ff90b4', '#a9a1f0', '#8dd5e9'];
   const preview = m => (m.photo ? '[图片] ' : m.sticker ? '[贴纸] ' : '') + m.body;
 
@@ -44,13 +46,18 @@
   $: matches = base.filter(s => (!author || s.m.sender === author) &&
     (filter === 'all' || (filter === 'saved' && stars.includes(s.m.id)) ||
       (filter === 'mentions' && s.m.mentions?.includes(account)) ||
-      (filter === 'images' && (s.m.photo || s.m.sticker))));
+      (filter === 'images' && (s.m.photo || s.m.sticker)) ||
+      (filter === 'discussion' && user.discussions?.[s.m.id])));
   $: active = matches.find(s => s.m.id === selected) || matches.at(-1);
   $: current = active?.m;
   $: thread = active?.group?.members || [];
   $: positions = project(graph, width, height);
   $: index = active ? matches.indexOf(active) : -1;
-  $: nameDraft = current ? (user.names?.[current.id] || '') : '';
+  let draftId;
+  $: if (draftId !== current?.id) {
+    draftId = current?.id;
+    nameDraft = current ? (user.names?.[current.id] || '') : '';
+  }
   $: discussionSaved = current && !!user.discussions?.[current.id];
 
   function stop() { playing = false; clearTimeout(timer); }
@@ -118,14 +125,14 @@
     </div>
 
     {#if current}<aside class="night-note" aria-live="polite">
-      <div class="night-author"><img src={current.portrait || people[current.sender]?.avatar || '/cat.svg'} alt=""/><div><b>{current.name}</b><time>{day(current.time)}　{clock(current.time)} · {current.id}</time></div><button class="save-star" on:click={e => favorite(current.id, e.currentTarget)} aria-label={stars.includes(current.id) ? '取消收藏' : '收藏消息'}><Star size={22} fill={stars.includes(current.id) ? 'currentColor' : 'none'}/></button></div>
+      <div class="night-author"><img src={current.portrait || people[current.sender]?.avatar || '/cat.svg'} alt=""/><div><b>{current.name}</b><time title={current.id}>{day(current.time)}　{clock(current.time)}{reply ? '' : ' · ' + current.id}</time></div><button class="save-star" on:click={e => favorite(current.id, e.currentTarget)} aria-label={stars.includes(current.id) ? '取消收藏' : '收藏消息'}><Star size={22} fill={stars.includes(current.id) ? 'currentColor' : 'none'}/></button></div>
       <p class="night-text">{current.body}</p>
-      <div class="night-count"><b>{active.directReplies} 条直接回复</b><span>·</span><b>{active.descendants} 条后代回声</b></div>
+      <div class="night-count"><b>{active.directReplies} 条直接回复</b><span>·</span><b>这段对话共 {thread.length} 条消息</b></div>
       {#if current.reply && !graph.nodes.has(current.reply)}<small class="missing">原消息未在当前加载范围内，先作为孤星显示。</small>{/if}
       <div class="name-row"><input aria-label="给这段回声命名" maxlength="28" placeholder="给这颗星一个私人名字" bind:value={nameDraft} on:keydown={e => e.key === 'Enter' && saveName()}/><button on:click={saveName}>保存名字</button></div>
       <div class="night-actions"><button class:chosen={discussionSaved} on:click={toggleDiscussion}>{discussionSaved ? '已保存讨论' : '保存整段讨论'}</button><button on:click={replay}>{#if playing}<Pause size={15}/>暂停{:else}<Play size={15}/>重听这段回声{/if}</button></div>
       <div class="night-thread">{#each thread as star (star.m.id)}<button class:current={star === active} on:click={() => choose(star)}><span>✦</span><b>{user.names?.[star.m.id] || star.m.name}</b><small>{star.parent ? '↪ ' + star.parent.m.name + '　' : ''}{preview(star.m)}</small></button>{/each}</div>
-      <div class="night-links"><button on:click={() => locate(current.id)}><ArrowUpRight size={16}/>回到原文</button><button on:click={() => locate(current.id)}><Reply size={16}/>去那里回复</button></div>
+      <div class="night-links"><button on:click={() => locate(current.id)}><ArrowUpRight size={16}/>回到原文</button><button on:click={() => (reply || locate)(current.id)}><Reply size={16}/>去那里回复</button></div>
     </aside>{/if}
   </div>
 
