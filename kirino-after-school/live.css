@@ -14,7 +14,8 @@
 }
 .tea-strip .serial-live { --page-layout:flex; --panel-line:0px; --screen-tone:transparent; --strip-padding:6px 0; --sticker-rays:none; --strip-shadow:none; --portrait:44px; --picture-paper:none; --sticker-alignment:flex-start; --corner-gap:0px }
 .serial-live { --blog-row:68px; --desk-top:10px }
-.serial-live main { height:calc(var(--height,100dvh) - var(--blog-row)); max-width:1780px; grid-template-columns:clamp(328px,32%,540px) minmax(0,1fr); grid-template-rows:minmax(0,1fr) }
+/* 切换长卷与分镜时只允许消息列表滚动，避免外层随焦点上移，遮住博客导航。 */
+.serial-live main { overflow:clip; height:calc(var(--height,100dvh) - var(--blog-row)); max-width:1780px; grid-template-columns:clamp(328px,32%,540px) minmax(0,1fr); grid-template-rows:minmax(0,1fr) }
 .serial-live .poster .sun { top:26%; right:10%; height:125%; background:radial-gradient(#ffe694 1.4px,transparent 1.6px) 0 0 / 9px 9px,#ffd151 }
 .tea-dark .serial-live .sun { background:radial-gradient(#625275 1.3px,transparent 1.6px) 0 0/10px 10px,#3a365b; box-shadow:0 0 0 7px #756490,0 0 0 10px #151529 }
 .serial-live .poster .sparkle { top:26%; right:5% }
