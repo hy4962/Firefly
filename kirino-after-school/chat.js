@@ -52,7 +52,7 @@ function icon(name) {
   );
 }
 document
-  .querySelectorAll("[data-icon]")
+  .querySelectorAll("[data-icon]:not(svg)")
   .forEach((el) => (el.innerHTML = icon(el.dataset.icon)));
 function el(tag, cls = "", text = "") {
   const node = document.createElement(tag);
@@ -1112,6 +1112,22 @@ function insert(text, start = input.selectionStart, end = input.selectionEnd) {
 }
 let matches = [],
   selected = 0;
+if ($("article-draft")) {
+  $("article-draft").onclick = () => {
+    const article = document.querySelector("#tea-blog .post:not([hidden])");
+    if (!article || busy) return;
+    if (draft().photo || draft().sticker) {
+      toast("先处理已选的图片或贴纸，再加入文章链接");
+      return;
+    }
+    const text = "《" + article.title + "》 " + article.href;
+    if (input.value.includes(article.href)) {
+      input.focus();
+      return;
+    }
+    insert((input.value ? "\n" : "") + text + "\n", input.value.length, input.value.length);
+  };
+}
 function mention(p) {
   if (!p) return;
   dialog.close();
@@ -1433,6 +1449,7 @@ let readTimer, typingTimer, typingAt = 0;
 const sentReads = new Map();
 function chatVisible() {
   return !preview && canSignal && ready && me && !document.hidden && document.hasFocus() &&
+    !document.querySelector('#blog-toggle[aria-expanded="true"], #tea-blog details[open]') &&
     !dialog.open && !sheet.open && !$("liveNight")?.open && !historyBox.closest("[inert]") &&
     $("picker").hidden && $("suggestions").hidden;
 }

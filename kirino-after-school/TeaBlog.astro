@@ -1,0 +1,232 @@
+---
+import { Image } from "astro:assets";
+import { Icon } from "astro-icon/components";
+import { siteConfig } from "@/config";
+import { resolveNavMenuLinks } from "@/utils/nav-menu-utils";
+import { getSortedPostsList } from "@/utils/content-utils";
+import { getPostUrlBySlug, url } from "@/utils/url-utils";
+import { formatDateToYYYYMMDD } from "@/utils/date-utils";
+import lightLogo from "@/assets/images/logo/firefly-light.png";
+import darkLogo from "@/assets/images/logo/firefly-dark.png";
+
+const links = resolveNavMenuLinks();
+const recent = (await getSortedPostsList())
+  .filter(({data}) => !data.draft && !data.password && data.published.getTime() <= Date.now())
+  .sort((a,b) => b.data.published.getTime() - a.data.published.getTime())
+  .slice(0,5);
+const title = siteConfig.navbar.title || siteConfig.title;
+---
+<div id="tea-blog" role="navigation" aria-label="博客导航">
+  <a class="site-id blog-island" href={url("/")} aria-label={siteConfig.title + "首页"}>
+    <Image class="logo-day" src={lightLogo} width={32} alt="" />
+    <Image class="logo-night" src={darkLogo} width={32} alt="" />
+    <b>{title}</b><span>{siteConfig.title}</span>
+  </a>
+  <button id="blog-toggle" aria-label="博客菜单" aria-controls="blog-links" aria-expanded="false">
+    <Icon name="material-symbols:menu-rounded" size={20}/>
+  </button>
+  <div id="blog-links">
+    <div class="site-menu blog-island">
+      {links.map(link => link.children ? (
+        <details name="blog-category">
+          <summary>
+            {link.icon && <Icon name={link.icon} size={16}/>}
+            {link.name}<Icon name="material-symbols:expand-more-rounded" size={16}/>
+          </summary>
+          <div class="subnav">
+            {link.children.map(child => (
+              <a href={url(child.url)} target="_blank" rel="noopener">
+                {child.icon && <Icon name={child.icon} size={17}/>}
+                {child.name}{child.external && <small aria-hidden="true">↗</small>}
+              </a>
+            ))}
+          </div>
+        </details>
+      ) : link.url === "/chat/" ? (
+        <span aria-current="page">{link.icon && <Icon name={link.icon} size={17}/>}{link.name}</span>
+      ) : (
+        <a href={url(link.url)} target="_blank" rel="noopener">
+          {link.icon && <Icon name={link.icon} size={16}/>}
+          {link.name}{link.external && <small aria-hidden="true">↗</small>}
+        </a>
+      ))}
+    </div>
+    <form class="site-search blog-island" role="search" action={url("/search/")} target="_blank" rel="noopener">
+      <button type="submit" title="搜索博客" aria-label="搜索博客"><Icon name="material-symbols:search-rounded" size={21}/></button>
+      <input type="search" name="q" placeholder="搜索博客" aria-label="搜索博客文章" maxlength="120" />
+    </form>
+    {recent.length > 0 && (
+      <section class="issue" aria-label="博客新刊">
+        <div class="issue-top">
+          <a href={url("/archive/")} target="_blank" rel="noopener"><Icon name="material-symbols:newspaper-rounded" size={18}/> 博客新刊</a>
+          <div class="issue-pages">
+            <button type="button" aria-label="上一篇博文" data-step="-1">‹</button>
+            <span id="issue-count">1 / {recent.length}</span>
+            <button type="button" aria-label="下一篇博文" data-step="1">›</button>
+          </div>
+        </div>
+        <div aria-live="polite" class="issues">
+          {recent.map(({id,data},index) => (
+            <a class="post" hidden={index!==0} href={getPostUrlBySlug(id)} target="_blank" rel="noopener"
+              title={data.title} data-published={formatDateToYYYYMMDD(data.published)}>
+              {data.title}
+            </a>
+          ))}
+        </div>
+        <div class="issue-bottom">
+          <time>{formatDateToYYYYMMDD(recent[0].data.published)}</time>
+          <button type="button" id="article-draft" title="把文章链接加入草稿">
+            <Icon name="material-symbols:chat-outline-rounded" size={16}/>带进茶室
+          </button>
+        </div>
+      </section>
+    )}
+  </div>
+</div>
+<script>
+  const blog = document.querySelector<HTMLElement>("#tea-blog")!;
+  const toggle = blog.querySelector<HTMLButtonElement>("#blog-toggle")!;
+  const posts = Array.from(blog.querySelectorAll<HTMLAnchorElement>(".post"));
+  const mobile = window.matchMedia("(max-width:900px)");
+  function closeBlog() {
+    for (const el of blog.querySelectorAll<HTMLDetailsElement>("details[open]")) el.open=false;
+    toggle.setAttribute("aria-expanded","false");
+  }
+  toggle.onclick = () => {
+    const opening = toggle.getAttribute("aria-expanded") !== "true";
+    closeBlog();
+    if (opening) toggle.setAttribute("aria-expanded","true");
+  };
+  mobile.addEventListener("change",closeBlog);
+  document.addEventListener("pointerdown", e => {
+    if (!(e.target instanceof Element) || !blog.contains(e.target)) closeBlog();
+  });
+  document.addEventListener("focusin", e => {
+    if (e.target instanceof Element && !blog.contains(e.target)) closeBlog();
+  });
+  blog.addEventListener("click", e => {
+    if (e.target instanceof Element && e.target.closest("a")) closeBlog();
+  });
+  blog.addEventListener("keydown", e => {
+    if (e.key !== "Escape") return;
+    const menu = blog.querySelector<HTMLDetailsElement>("details[open]");
+    if (menu) {
+      menu.open=false;
+      menu.querySelector("summary")?.focus();
+    } else if (mobile.matches) {
+      closeBlog();
+      toggle.focus();
+    }
+    e.preventDefault();
+  });
+  let current=0;
+  for (const arrow of blog.querySelectorAll<HTMLButtonElement>("[data-step]")) {
+    arrow.onclick = () => {
+      posts[current].hidden=true;
+      current=(current+Number(arrow.dataset.step)+posts.length)%posts.length;
+      posts[current].hidden=false;
+      blog.querySelector("time")!.textContent=posts[current].dataset.published || "";
+      blog.querySelector("#issue-count")!.textContent=(current+1)+" / "+posts.length;
+    };
+  }
+</script>
+
+<style>
+  #tea-blog {
+    position:relative; z-index:8; max-width:1780px; height:var(--blog-row); margin:auto;
+    padding:0 clamp(20px,3.6vw,68px); display:flex; align-items:center; justify-content:space-between;
+    color:var(--text); font-size:14px; font-weight:600;
+  }
+  #tea-blog a { color:inherit; text-decoration:none }
+  #blog-links { display:contents }
+  #blog-toggle,.logo-night,:global(.tea-dark) .logo-day { display:none }
+  :global(.tea-dark) .logo-night { display:block }
+  .blog-island {
+    display:flex; align-items:center; height:45px; border-radius:28px;
+    background:color-mix(in srgb,var(--sheet) 78%,transparent); border:1px solid var(--sheet);
+    box-shadow:0 2px 7px #50332421,0 1px 2px #422c2430; backdrop-filter:blur(9px);
+  }
+  .site-id { padding:0 16px; gap:8px }
+  .site-id img { width:29px; height:29px; object-fit:contain }
+  .site-id b { font-size:16px }
+  .site-id span { border-left:1px solid #94817966; padding-left:10px; font-size:13px }
+  .site-menu { gap:2px; padding:4px }
+  .site-menu :is(a,summary,span) {
+    display:flex; align-items:center; gap:4px; min-height:35px; padding:0 clamp(7px,.8vw,15px);
+    white-space:nowrap; border-radius:19px; list-style:none; cursor:pointer;
+  }
+  summary::-webkit-details-marker { display:none }
+  .site-menu [aria-current] { background:#ffda77; color:#302539; cursor:default }
+  .site-menu :is(a,summary):hover,.site-menu details[open] summary { background:var(--tint) }
+  .site-menu small { opacity:.65 }
+  .site-menu details { position:relative }
+  .subnav {
+    position:absolute; top:calc(100% + 9px); left:50%; transform:translateX(-50%); background:var(--sheet);
+    width:max-content; min-width:148px; padding:7px; border-radius:15px; box-shadow:0 7px 25px #29182a30;
+    max-height:min(65dvh,530px); overflow:auto; border:1px solid #95838a50;
+  }
+  .subnav a { border-radius:8px; gap:8px; padding-inline:12px }
+  .site-search { gap:3px; padding:0 13px 0 6px }
+  .site-search button { width:33px; height:35px }
+  .site-search input { width:clamp(87px,8.2vw,143px); border:0; padding:4px 0; background:none; color:inherit; min-width:0; font-weight:500 }
+  .site-search input::placeholder { color:var(--muted) }
+  .issue {
+    position:absolute; top:calc(100% + 8px); left:clamp(164px,16%,270px); transform:translateX(-50%) rotate(-2deg);
+    width:clamp(285px,26%,420px); padding:6px 15px; background:var(--sheet); border:2px solid var(--frame);
+    box-shadow:3px 4px var(--frame); border-radius:5px; z-index:-1;
+  }
+  .issue:before { content:""; position:absolute; width:68px; height:15px; background:repeating-linear-gradient(45deg,#ff94acbd 0 5px,#ffbfd0b8 5px 10px); top:-9px; left:44%; rotate:6deg }
+  .issue-top,.issue-bottom,.issue-top a,.issue-pages { display:flex; align-items:center; gap:6px }
+  .issue-top,.issue-bottom { justify-content:space-between }
+  .issue-top a { font-weight:800; letter-spacing:1px }
+  .issue-pages,.issue-bottom time { font:600 12px Consolas,monospace; color:var(--muted) }
+  .issue-pages button { width:30px; height:30px; font:22px/1 Arial; border-radius:50% }
+  .issue-pages button:hover { background:var(--tint) }
+  .issues { display:flex; align-items:center; min-height:2.8em; font-size:clamp(14px,1.1vw,17px); line-height:1.4; margin:3px 0 6px }
+  .post { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; overflow-wrap:anywhere; font-weight:750 }
+  .post:hover,.issue-top a:hover { text-decoration:underline!important; text-underline-offset:3px }
+  .issue-bottom { border-top:1px dashed #ab92918a; padding-top:3px }
+  #article-draft { font-size:13px; font-weight:bold; height:29px; gap:4px; color:var(--violet) }
+  #article-draft:hover { text-decoration:underline }
+  @media(min-width:901px) {
+    :global(body:has(main.with-phone)) .issue { display:none }
+  }
+  @media(max-width:1250px) {
+    .site-id span { display:none }
+    .site-menu :is(a,summary,span) { padding-inline:6px; font-size:13px }
+  }
+  @media(min-width:901px) and (max-width:1040px) {
+    .site-menu>a :global(svg),.site-menu summary :global(svg:first-child),.site-menu span :global(svg) { display:none }
+  }
+  @media(min-width:901px) and (max-height:760px) {
+    .issue { top:calc(100% + 3px); padding:3px 10px }
+    .issues { font-size:14px; min-height:1.4em; margin:1px 0 3px }
+    .post { -webkit-line-clamp:1 }
+    .issue-bottom { padding:0 }
+  }
+  @media(min-width:901px) and (max-height:610px) { .issue { display:none } }
+  @media(max-width:900px) {
+    #tea-blog { position:absolute; left:9px; top:calc(max(5px,env(safe-area-inset-top)) + 4px); height:34px; padding:0; gap:2px }
+    :global(body:has(main:not(.tea-chat))) #tea-blog { display:none }
+    #blog-toggle { display:flex; width:33px; height:34px; border-radius:12px }
+    #blog-toggle[aria-expanded=true] { background:var(--tint); outline:1px solid var(--rule) }
+    .site-id { gap:4px; height:34px; padding:0 6px; background:none; border:none; box-shadow:none; backdrop-filter:none }
+    .site-id img { width:25px; height:25px }
+    #blog-links {
+      display:none; position:absolute; left:0; top:calc(100% + 7px); background:var(--sheet); padding:12px;
+      width:min(350px,calc(100vw - 22px)); max-height:calc(var(--height,100dvh) - 65px - env(safe-area-inset-top));
+      overflow:auto; overscroll-behavior:contain; border:2px solid var(--frame); border-radius:14px; box-shadow:3px 4px var(--frame);
+    }
+    #blog-toggle[aria-expanded=true]+#blog-links { display:flex; flex-direction:column; gap:10px }
+    .site-menu,.site-search { height:auto; padding:0; box-shadow:none; border:none; background:none; backdrop-filter:none }
+    .site-menu { order:2; flex-direction:column; align-items:stretch; gap:3px }
+    .site-menu :is(a,summary,span) { gap:9px; min-height:38px; padding:0 12px; font-size:14px }
+    .site-menu summary :global(svg:last-child) { margin-left:auto }
+    .subnav { position:static; transform:none; border:0; box-shadow:none; padding:0 0 0 22px; width:100%; max-height:none }
+    .site-search { order:1; border:1px solid var(--rule); padding:0 10px }
+    .site-search input { width:100%; font-size:16px }
+    .issue { position:relative; inset:auto; transform:none; width:100%; z-index:auto; box-shadow:none; background:var(--ground); border:none; border-radius:10px; padding:7px 12px }
+    .issue:before { display:none }
+  }
+  @media(max-width:900px) and (max-height:550px) { #tea-blog { top:max(1px,env(safe-area-inset-top)); height:29px } }
+</style>

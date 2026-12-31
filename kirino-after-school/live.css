@@ -13,22 +13,16 @@
   --dots:#413752; --lavender-panel:#463966; --paper-opacity:.75; --mint-panel:#315159; --pink-panel:#583850; --lemon-panel:#5b4639; --sky-panel:#394269;
 }
 .tea-strip .serial-live { --page-layout:flex; --panel-line:0px; --screen-tone:transparent; --strip-padding:6px 0; --sticker-rays:none; --strip-shadow:none; --portrait:44px; --picture-paper:none; --sticker-alignment:flex-start; --corner-gap:0px }
-.serial-live main { max-width:1780px; grid-template-columns:clamp(328px,32%,540px) minmax(0,1fr); grid-template-rows:minmax(0,1fr) }
-.serial-live .poster .brand { display:block; top:13%; font-size:min(12.6cqw,6.6dvh); z-index:1 }
-.serial-live .brand h1 { letter-spacing:.005em }
-.serial-live .brand h1 :is(b,span):after { content:none }
-.serial-live .brand h1 b { margin-left:.1em }
-.serial-live .brand h1 i { margin-left:.12em; paint-order:stroke fill }
-.serial-live .brand h1 :is(b,span) { -webkit-text-stroke:.13em white; text-shadow:.018em .012em currentColor }
+.serial-live { --blog-row:68px; --desk-top:10px }
+.serial-live main { height:calc(var(--height,100dvh) - var(--blog-row)); max-width:1780px; grid-template-columns:clamp(328px,32%,540px) minmax(0,1fr); grid-template-rows:minmax(0,1fr) }
 .serial-live .poster .sun { top:26%; right:10%; height:125%; background:radial-gradient(#ffe694 1.4px,transparent 1.6px) 0 0 / 9px 9px,#ffd151 }
 .tea-dark .serial-live .sun { background:radial-gradient(#625275 1.3px,transparent 1.6px) 0 0/10px 10px,#3a365b; box-shadow:0 0 0 7px #756490,0 0 0 10px #151529 }
-.tea-dark .serial-live .home { color:var(--text) }
 .serial-live .poster .sparkle { top:26%; right:5% }
 .serial-live .poster .twinkle { left:6%; top:72% }
 .serial-live .poster .mini { top:35%; left:7% }
 .serial-live .poster .keitai { rotate:-3deg; transition:rotate .3s; }
 .serial-live .poster:focus-within .keitai,.serial-live main.with-phone .keitai { rotate:0deg }
-.serial-live .desk { position:relative; color:var(--text); padding:clamp(12px,3dvh,38px) clamp(20px,3.6vw,68px) clamp(16px,3dvh,42px) 0; gap:0 }
+.serial-live .desk { position:relative; color:var(--text); padding:var(--desk-top) clamp(20px,3.6vw,68px) clamp(16px,3dvh,42px) 0; gap:0 }
 .serial-live .desk .topbar { order:0; min-height:50px; align-items:flex-end; padding:0 13px; gap:6px }
 .serial-live #rooms { gap:6px }
 .serial-live #rooms button {
@@ -45,8 +39,8 @@
 .serial-live .actions .icon { width:19px; height:19px }
 .serial-live .actions #account,.serial-live .actions #readingMode { width:auto; font-size:14px; padding:0 11px; border-radius:20px }
 .serial-live .actions #readingMode { background:#adeddc }
-.serial-live .mini-cover { order:2; display:flex; position:absolute; right:calc(clamp(20px,3.6vw,68px) + 20px); top:calc(clamp(12px,3dvh,38px) + 63px); z-index:2; gap:10px }
-.serial-live .mini-cover a,.serial-live #livePhone,.serial-live #foldStudio,.serial-live .tea-return { display:none }
+.serial-live .mini-cover { order:2; display:flex; position:absolute; right:calc(clamp(20px,3.6vw,68px) + 20px); top:calc(var(--desk-top) + 63px); z-index:2; gap:10px }
+.serial-live #livePhone,.serial-live #foldStudio,.serial-live .tea-return { display:none }
 .serial-live .mini-cover button {
   font-weight:800; color:#292534; font-size:14px; gap:5px; white-space:nowrap;
   height:36px; border:2px solid var(--ink); border-radius:9px; box-shadow:2px 2px var(--ink); padding:0 10px;
@@ -106,7 +100,7 @@
 .serial-live .flying-star { position:fixed; width:34px; height:34px; z-index:20; color:var(--ink); fill:#ffda4d; pointer-events:none; filter:drop-shadow(2px 2px var(--ink)) }
 .serial-live .actions #readingMode:disabled { opacity:.6 }
 @media(min-width:901px) {
-  .serial-live .poster .keitai { position:absolute; top:23%; width:clamp(266px,min(71cqw,40dvh),398px); height:73dvh; min-height:0; grid-template-rows:minmax(0,1fr) clamp(18px,2.2dvh,25px) min(15dvh,29cqw,160px) }
+  .serial-live .poster .keitai { position:absolute; top:clamp(165px,22%,188px); width:clamp(266px,min(71cqw,38dvh),398px); height:calc(100% - clamp(165px,22%,188px) - 28px); min-height:0; grid-template-rows:minmax(0,1fr) clamp(18px,2.2dvh,25px) min(15dvh,29cqw,160px) }
   .serial-live .poster .launcher { grid-template-columns:minmax(0,1fr) }
   .serial-live .poster .os-status strong { font-size:clamp(9px,4.2cqw,13px) }
   .serial-live .poster .os-status time { font-size:clamp(11px,4.7cqw,16px) }
@@ -116,8 +110,7 @@
   .serial-live .poster .keyboard { padding-block:2% 4% }
   .serial-live .poster .receiver { height:7% }
   .serial-live .poster .engraved { height:6.5% }
-  .serial-live main.with-phone .poster .keitai { width:min(84cqw,50dvh,435px); height:92dvh; top:4% }
-  .serial-live main.with-phone .poster .brand { display:none }
+  .serial-live main.with-phone .poster .keitai { width:min(84cqw,50dvh,435px); height:92%; top:4% }
   .serial-live main.with-phone #foldStudio { display:flex }
 }
 .serial-live #foldStudio { position:absolute; right:8px; top:max(8px,env(safe-area-inset-top)); z-index:6; background:white; width:36px; height:36px; border:2px solid; border-radius:50%; box-shadow:1px 2px var(--ink) }
@@ -129,14 +122,12 @@
   .serial-live .desk .topbar { padding-inline:5px }
 }
 @media(max-width:900px) {
+  .serial-live { --blog-row:0px }
   .serial-live main { display:grid; padding:0; grid-template: minmax(0,1fr)/100% }
   .serial-live main .desk { background:transparent; padding:max(5px,env(safe-area-inset-top)) 10px max(12px,env(safe-area-inset-bottom)) 6px; gap:0 }
-  .serial-live .poster .brand,.serial-live .poster .home { display:none }
   .serial-live .poster .keitai { rotate:0deg }
   .serial-live #foldStudio { display:flex }
-  .serial-live .mini-cover { order:-1; position:static; display:flex; padding:5px 3px 10px; align-items:center; gap:6px }
-  .serial-live .mini-cover a { display:block; color:var(--text); font-size:clamp(16px,4.6vw,26px); font-weight:1000; letter-spacing:-1px; margin-right:auto; text-decoration:none; rotate:-4deg; white-space:nowrap; -webkit-text-stroke:.04em }
-  .serial-live .mini-cover b { color:#f17c26 }
+  .serial-live .mini-cover { order:-1; position:static; display:flex; padding:5px 3px 10px; align-items:center; justify-content:flex-end; gap:6px }
   .serial-live .mini-cover button { font-size:12px; height:32px; padding:0 7px; gap:3px }
   .serial-live .mini-cover .icon { width:16px; height:16px }
   .serial-live #livePhone { display:flex }
@@ -174,8 +165,10 @@
   .serial-live .desk #rooms button[aria-current] { height:34px }
   .serial-live .desk footer { padding:5px }
 }
+@media(max-height:760px) and (min-width:901px) {
+  .serial-live .poster .keitai { top:119px; height:calc(100% - 142px); rotate:-2deg }
+}
 @media(max-height:610px) and (min-width:901px) {
-  .serial-live .poster .brand { display:none }
-  .serial-live .poster .keitai { height:92dvh; top:4%; width:max(253px,min(75cqw,50dvh)); rotate:none }
+  .serial-live .poster .keitai { height:92%; top:4%; width:max(253px,min(75cqw,50dvh)); rotate:none }
 }
 @media(prefers-reduced-motion:reduce) { .serial-live .poster .keitai { transition:none } }
