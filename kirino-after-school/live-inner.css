@@ -1,0 +1,16 @@
+:host{display:block}
+.reader{height:auto;animation:none}
+.comic{width:100%}
+.avatar{border:2px solid var(--ink);object-fit:cover;border-radius:50%;display:block}
+.sprite{background:url('./assets/stickers.png') var(--x) var(--y)/300% 300%}
+.rich,.rich>*{min-width:0;max-width:100%}
+.rich .picture,.rich .mention{padding:0;min-width:0;min-height:0;max-width:100%;display:inline-flex;vertical-align:middle}
+.rich .photo{max-width:100%;max-height:300px;object-fit:contain}
+.rich .decal{width:108px;max-width:100%}
+.rich .emote{width:24px;height:24px}
+.rich .mention,.rich a{color:#884071}
+.receipts{min-height:22px;font-size:12px}
+.receipts .avatar{width:20px;height:20px;margin-left:-5px;border:1px solid white}
+.flash{background:#ffda7566;outline:2px dashed #ee9176;border-radius:14px}
+.night-author time{overflow-wrap:anywhere}
+.night-note{min-width:0}

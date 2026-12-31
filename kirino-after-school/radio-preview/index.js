@@ -55,6 +55,7 @@ export function createStudio({ toast, chat }) {
   return {
     update: phone.update,
     showChat: phone.showChat,
+    openRadio: phone.openRadio,
     setSound: phone.setSound,
     async request(key, path, body) {
       const events = logs[key];

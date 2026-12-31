@@ -1,5 +1,6 @@
 ---
 import "../../kirino-after-school/style.css";
+import "../../kirino-after-school/live.css";
 ---
 <!doctype html>
 <html lang="zh-CN">
@@ -20,7 +21,7 @@ import "../../kirino-after-school/style.css";
   </style>
   <script>import "../../kirino-after-school/chat.js";</script>
 </head>
-<body>
+<body class="serial-live">
 <svg class="defs" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
   <defs>
     <symbol id="shine" viewBox="0 0 56 66"><path d="M28 2Q31 29 54 33Q32 36 28 64Q24 38 2 33Q24 29 28 2Z" stroke="currentColor" stroke-width="3" stroke-linejoin="round"/></symbol>
@@ -92,8 +93,13 @@ import "../../kirino-after-school/style.css";
   </aside>
   <section class="desk" aria-label="放学后聊天室">
     <div class="topbar">
+      <a class="live-home" href="/">← 回博客</a>
       <nav aria-label="切换聊天室" id="rooms"></nav>
       <div class="actions">
+        <button id="livePhone" aria-pressed="false">翻盖机</button>
+        <button id="liveRadio">♫ 点歌台</button>
+        <a href="/chat-classic/" class="classic-link">旧版</a>
+        <button id="nightSky" title="打开夜空" aria-label="打开夜空">✦</button>
         <button data-icon="search" id="search" title="搜索当前房间" aria-label="搜索当前房间"></button>
         <button data-icon="volume" id="sound" title="提示音" aria-label="提示音"></button>
         <button id="account" title="使用 Waline 登录"><span data-icon="user"></span>登录</button>
@@ -132,6 +138,7 @@ import "../../kirino-after-school/style.css";
   <div class="dialog-title"><h2 id="heading"></h2><button data-icon="close" id="close" aria-label="关闭"></button></div>
   <div id="content"></div>
 </dialog>
+<dialog id="liveNight" aria-label="夜空里的回声"></dialog>
 <div id="toast" role="status" hidden></div>
 </body>
 </html>

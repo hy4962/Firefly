@@ -313,7 +313,7 @@ function jump(m) {
   studio?.showChat();
   if (sheet.open) sheet.close();
   dialog.close();
-  const target = $("msg" + m.id);
+  const target = messageNode(m.id);
   if (!target) {
     details(m);
     return;
@@ -398,6 +398,7 @@ function toggleSaved(m) {
     state.saved = state.saved.filter((id) => id !== m.id);
   else state.saved = [m.id, ...state.saved].slice(0, 100);
   save();
+  comic?.saved(state.saved);
   $("keep" + m.id)?.setAttribute(
     "aria-pressed",
     String(state.saved.includes(m.id)),
@@ -490,7 +491,15 @@ function entry(m, target, readers) {
   article.append(avatarBtn, stack);
   return article;
 }
+let comic;
+function messageNode(id) {
+  return comic ? comic.find(id) : $("msg" + id);
+}
 function render(follow) {
+  if (comic) {
+    comic.render({events, activity, reads, room, account: me?.user, saved: state.saved, follow});
+    return;
+  }
   const first = [...historyBox.children].find(
     (n) =>
       n.id &&
@@ -1326,7 +1335,7 @@ let readTimer, typingTimer, typingAt = 0;
 const sentReads = new Map();
 function chatVisible() {
   return !preview && canSignal && ready && me && !document.hidden && document.hasFocus() &&
-    !dialog.open && !sheet.open && !historyBox.closest("[inert]") &&
+    !dialog.open && !sheet.open && !$("liveNight")?.open && !historyBox.closest("[inert]") &&
     $("picker").hidden && $("suggestions").hidden;
 }
 function scheduleRead() {
@@ -1338,7 +1347,7 @@ function scheduleRead() {
   readTimer = setTimeout(async () => {
     if (!chatVisible() || id !== signalKey("read") || !sharing("read") ||
         last.id !== events.at(-1)?.id || !atEnd()) return;
-    const row = $("msg" + last.id)?.getBoundingClientRect();
+    const row = messageNode(last.id)?.getBoundingClientRect();
     const box = historyBox.getBoundingClientRect();
     if (!row || row.bottom > box.bottom + 1 || row.bottom <= box.top) return;
     try {
@@ -1673,6 +1682,7 @@ function connect() {
   roster();
   composeBar();
   $("sync").textContent = "连接中";
+  comic?.clear();
   historyBox.replaceChildren(el("p", "quiet", `正在接入${rooms[room]}…`));
   load();
 }
@@ -1703,7 +1713,15 @@ if (!audition) {
   followWalineHost();
   watchWaline(accountChanged);
 }
-  import("./radio-preview/index.js").then(({ createStudio }) => {
+  Promise.all([
+    import("./radio-preview/index.js"),
+    $("nightSky") ? import("./live.js").catch(() => null) : null,
+  ]).then(([{ createStudio }, live]) => {
+    if (live) comic = live.createComic({
+      historyBox, nick, site, media, avatar, profile, details, replyTo, jump,
+      toggleSaved, bodyOf, receiptRow, member, activityLabels, toast, load,
+    });
+    else if ($("nightSky")) $("nightSky").hidden = true;
     studio = createStudio({
       toast,
       chat: {
@@ -1713,6 +1731,15 @@ if (!audition) {
         sound: state.sound, toggleSound: () => $("sound").click(),
       },
     });
+    if ($("livePhone")) {
+      const togglePhone = (open) => {
+        document.querySelector("main").classList.toggle("with-phone", open);
+        $("livePhone").setAttribute("aria-pressed", String(open));
+        if ($("latest").hidden) requestAnimationFrame(bottom);
+      };
+      $("livePhone").onclick = () => togglePhone($("livePhone").getAttribute("aria-pressed") !== "true");
+      $("liveRadio").onclick = () => { togglePhone(true); studio.openRadio(); };
+    }
     if (!audition) resumeWaline().catch((e) => toast(e.message));
     connect();
     fit();

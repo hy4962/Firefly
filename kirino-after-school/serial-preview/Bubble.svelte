@@ -9,6 +9,12 @@
   import Lamplight from './Lamplight.svelte';
   import { onDestroy } from 'svelte';
   export let row, graph, stars, highlight, favorite, locate, action, account, delay, sky;
+  export let live = null;
+  function insert(node, value) {
+    function update(next) { node.replaceChildren(next()); }
+    update(value);
+    return { update };
+  }
   $: m=row.m;
   $: parent=graph.nodes.get(m.reply)?.m;
   $: saved=stars.includes(m.id);
@@ -36,12 +42,12 @@
     <div class="entry" class:mine={m.sender===account}>
       {#if !row.joined}
         <button class="who" aria-label={'资料：'+m.name} on:click={()=>action('茶友名片',m)}>
-          <img class="avatar" src={people[m.sender].avatar} alt="">
+          {#if live}<span use:insert={()=>live.avatar(m)}></span>{:else}<img class="avatar" src={people[m.sender].avatar} alt="">{/if}
         </button>
       {/if}
       <div class="stack">
         {#if !row.joined}
-          <div class="meta"><b>{m.sender==='me' && account!=='me'?'房主':m.name}</b><time>{clock(m.time)}</time>
+          <div class="meta"><b>{m.sender==='me' && account!=='me'?'房主':m.name}</b><time>{clock(m.time)}{m.edited?' · 已编辑':''}</time>
             {#if m.mentions?.includes(account)}<small>提到我</small>{/if}
           </div>
         {/if}
@@ -55,6 +61,9 @@
                 {#if gap>0}<button on:click={e=>sky(e,m.id)}>看回声</button>{/if}
               </div>
             {:else if m.reply}<small>原消息已不可用</small>{/if}
+            {#if live}
+              <div class="rich" use:insert={()=>live.bodyOf(m.original)}></div>
+            {:else}
             {#if media}
               <Photo {media} sticker={!!m.sticker} open={()=>action('查看图片',m)} {delay}/>
             {/if}
@@ -69,6 +78,7 @@
                 {#each text.split('```') as part,i}{#if i%2}<pre>{part.trim()}</pre>{:else}{part}{/if}{/each}
               </div>
             {/if}
+            {/if}
           </div>
           <div class="actions">
             <button class="quick" aria-label={'回复：'+m.name} title="回复" on:click={()=>action('回复',m)}><Reply size={18}/></button>
@@ -78,6 +88,7 @@
             <button class="more" aria-label={'更多：'+m.name} title="更多" on:click={()=>action('消息操作',m)}><More size={19}/></button>
           </div>
         </div>
+        {#if live && m.seen?.length}<div use:insert={()=>live.receiptRow(m.seen)}></div>{/if}
       </div>
     </div>
     {#if scene}<Lamplight lit={stars.some(id=>graph.nodes.get(id)?.group===graph.nodes.get(m.id)?.group)}/>{/if}

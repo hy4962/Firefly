@@ -33,7 +33,7 @@
   const poster = main.querySelector(".poster");
   let grid, widget, radio, panel, backKey, returnKey, handset;
   let data = { room: "lobby", events: [], people: [], pins: [], saved: [] };
-  let active = "", last = "radio", selected = -1, mobileChat = false;
+  let active = "", last = "radio", selected = -1, mobileChat = mobile.matches && !!document.getElementById("livePhone");
   let query = "", contact, filter = 0, sound = chat.sound, now = new Date();
   let wallpaper = 0, seen = new Set(), card, reduced = false;
   try {
@@ -67,6 +67,7 @@
   export function showChat() {
     if (mobile.matches) mobileChat = true;
   }
+  export function openRadio() { launch("radio"); }
   export function reveal(track) {
     launch("radio");
     radio.reveal(track);
@@ -148,8 +149,8 @@
     document.querySelector(".topbar").prepend(returnKey);
     const timer = setInterval(() => now = new Date(), 10000);
     function resize() {
-      mobileChat = false;
-      desk.inert = mobile.matches;
+      mobileChat = mobile.matches && !!document.getElementById("livePhone");
+      desk.inert = mobile.matches && !mobileChat;
     }
     mobile.addEventListener("change", resize);
     return () => {

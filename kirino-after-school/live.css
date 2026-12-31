@@ -1,0 +1,46 @@
+body.serial-live #history{padding:0;overflow-anchor:none;background:radial-gradient(#e9d9bc 1px,transparent 1.25px) 0 0/14px 14px,#fff8e9}
+.serial-live #liveNight{width:100vw;height:100dvh;max-width:none;max-height:none;margin:0;padding:0;border:none;border-radius:0;background:#14152e;overflow:hidden}
+.serial-live .classic-link{font-size:13px;color:inherit;white-space:nowrap;text-decoration:none;padding:5px}
+.serial-live #nightSky{font-size:24px;color:#782f59;background:#ffd875;border-radius:50%;border:2px solid #292433}
+.serial-live #toast{pointer-events:none}
+@media(max-width:650px){
+.serial-live .topbar{gap:3px}
+.serial-live .topbar .actions,.serial-live #rooms{gap:2px}
+.serial-live .topbar button{padding-inline:4px;min-width:28px}
+.serial-live .topbar #sound{display:none}
+.serial-live .topbar #rooms button{font-size:13px;padding-inline:4px}
+.serial-live .classic-link{padding:2px}
+}
+.serial-live .live-home{color:inherit;text-decoration:none;font-weight:700;white-space:nowrap}
+.serial-live .desk .paper{border:none;border-radius:0;box-shadow:none}
+.serial-live .desk .paper header{border-radius:0;min-height:40px;background:#f5ecdc;border-bottom:1px solid #95817255}
+.serial-live .desk .topbar{background:#fffefa;border-bottom:2px solid var(--ink)}
+.serial-live .desk .actions button:is(#livePhone,#liveRadio){width:auto;padding:0 12px;border-radius:13px;font-size:14px;white-space:nowrap}
+.serial-live #liveRadio{background:#a5e4cc}
+.serial-live #livePhone[aria-pressed=true]{background:#ffbace}
+.serial-live .desk footer{padding-inline:max(14px,calc((100% - 900px)/2));background:#fffefa;border-top:2px solid var(--ink)}
+@media(min-width:901px){
+.serial-live main{max-width:none;grid-template-columns:minmax(0,1fr)}
+.serial-live main.with-phone{grid-template-columns:minmax(0,1fr) clamp(350px,29%,440px)}
+.serial-live main:not(.with-phone) .poster{display:none}
+.serial-live main .poster{grid-column:2;grid-row:1}
+.serial-live .poster .home,.serial-live .poster .sun,.serial-live .poster .deco{display:none}
+.serial-live main .desk{grid-column:1;grid-row:1;padding:0;gap:0}
+.serial-live .desk .topbar{padding:9px max(16px,calc((100% - 1100px)/2));gap:18px;min-height:66px}
+.serial-live .desk .actions{margin-left:auto;gap:7px}
+.serial-live .desk .paper header{padding-inline:max(18px,calc((100% - 900px)/2))}
+.serial-live .desk nav button{border:0;box-shadow:none;background:none;transform:none;padding:5px 8px}
+.serial-live .desk nav button[aria-current=page],.serial-live .desk nav button.active{background:#ffd278}
+}
+@media(max-width:1160px) and (min-width:901px){
+.serial-live main.with-phone :is(.live-home,#sound,.desk nav .icon){display:none}
+.serial-live main.with-phone .desk .topbar{gap:3px;padding-inline:5px}
+.serial-live main.with-phone .desk .actions{gap:3px}
+.serial-live main.with-phone .desk nav button{font-size:13px;padding:3px}
+.serial-live main.with-phone #account span{display:none}
+}
+@media(max-width:900px){
+.serial-live :is(.live-home,#livePhone,#liveRadio){display:none}
+.serial-live main .desk{padding:0;gap:0}
+.serial-live .desk .topbar{padding:6px 8px;min-height:56px}
+}

@@ -21,6 +21,7 @@
   import { project } from './constellations.js';
 
   export let graph;
+  export let account = 'me';
   export let stars = [];
   export let user;
   export let scope = 'current';
@@ -42,7 +43,7 @@
   $: peopleList = [...new Map(base.map(s => [s.m.sender, s.m])).values()];
   $: matches = base.filter(s => (!author || s.m.sender === author) &&
     (filter === 'all' || (filter === 'saved' && stars.includes(s.m.id)) ||
-      (filter === 'mentions' && s.m.mentions?.includes('me')) ||
+      (filter === 'mentions' && s.m.mentions?.includes(account)) ||
       (filter === 'images' && (s.m.photo || s.m.sticker))));
   $: active = matches.find(s => s.m.id === selected) || matches.at(-1);
   $: current = active?.m;
@@ -88,7 +89,7 @@
     if (discussionSaved) removeDiscussion(current.id); else saveDiscussion(current.id);
   }
   function keydown(e) {
-    if (e.target.closest('input,textarea,select')) return;
+    if (e.composedPath()[0]?.closest?.('input,textarea,select')) return;
     if (e.key === 'ArrowLeft') { e.preventDefault(); move(-1); }
     if (e.key === 'ArrowRight') { e.preventDefault(); move(1); }
     if (e.key === 'Escape') leave();
@@ -106,7 +107,7 @@
 
   <div class="night-filters" role="group" aria-label="筛选消息">
     {#each filters as [key, label, Icon]}<button class:chosen={filter === key} on:click={() => { stop(); filter = key; }}><svelte:component this={Icon} size={15}/>{label}</button>{/each}
-    <label class:chosen={author}><User size={15}/><span>{author ? people[author]?.name : '茶友'}</span><select aria-label="按茶友筛选" bind:value={author}><option value="">全部茶友</option>{#each peopleList as person}<option value={person.sender}>{person.name}{person.sender === 'cheng' ? ' · 薄荷电台' : ''}</option>{/each}</select></label>
+    <label class:chosen={author}><User size={15}/><span>{author ? peopleList.find(m=>m.sender===author)?.name : '茶友'}</span><select aria-label="按茶友筛选" bind:value={author}><option value="">全部茶友</option>{#each peopleList as person}<option value={person.sender}>{person.name}{person.sender === 'cheng' ? ' · 薄荷电台' : ''}</option>{/each}</select></label>
   </div>
 
   <div class="night-body">
@@ -117,7 +118,7 @@
     </div>
 
     {#if current}<aside class="night-note" aria-live="polite">
-      <div class="night-author"><img src={people[current.sender]?.avatar || '/cat.svg'} alt=""/><div><b>{current.name}</b><time>{day(current.time)}　{clock(current.time)} · {current.id}</time></div><button class="save-star" on:click={e => favorite(current.id, e.currentTarget)} aria-label={stars.includes(current.id) ? '取消收藏' : '收藏消息'}><Star size={22} fill={stars.includes(current.id) ? 'currentColor' : 'none'}/></button></div>
+      <div class="night-author"><img src={current.portrait || people[current.sender]?.avatar || '/cat.svg'} alt=""/><div><b>{current.name}</b><time>{day(current.time)}　{clock(current.time)} · {current.id}</time></div><button class="save-star" on:click={e => favorite(current.id, e.currentTarget)} aria-label={stars.includes(current.id) ? '取消收藏' : '收藏消息'}><Star size={22} fill={stars.includes(current.id) ? 'currentColor' : 'none'}/></button></div>
       <p class="night-text">{current.body}</p>
       <div class="night-count"><b>{active.directReplies} 条直接回复</b><span>·</span><b>{active.descendants} 条后代回声</b></div>
       {#if current.reply && !graph.nodes.has(current.reply)}<small class="missing">原消息未在当前加载范围内，先作为孤星显示。</small>{/if}
